@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS news_articles (
   id SERIAL PRIMARY KEY,
-  region VARCHAR(10) NOT NULL CHECK (region IN ('JP', 'GLOBAL')),
+  region VARCHAR(10) NOT NULL,
   title TEXT NOT NULL,
   summary TEXT,
   detail_content TEXT,
@@ -8,8 +8,21 @@ CREATE TABLE IF NOT EXISTS news_articles (
   source_url TEXT UNIQUE NOT NULL,
   published_at TIMESTAMP WITH TIME ZONE,
   is_read BOOLEAN DEFAULT FALSE,
+  importance_score INTEGER DEFAULT 50,
+  importance_reason TEXT,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+ALTER TABLE news_articles
+  ADD COLUMN IF NOT EXISTS importance_score INTEGER DEFAULT 50,
+  ADD COLUMN IF NOT EXISTS importance_reason TEXT;
+
+ALTER TABLE news_articles
+  DROP CONSTRAINT IF EXISTS news_articles_region_check;
+
+ALTER TABLE news_articles
+  ADD CONSTRAINT news_articles_region_check
+  CHECK (region IN ('JP', 'GLOBAL', 'DOMESTIC'));
 
 CREATE TABLE IF NOT EXISTS reminders (
   id SERIAL PRIMARY KEY,

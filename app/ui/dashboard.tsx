@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 type NewsArticle = {
   id: number;
-  region: "JP" | "GLOBAL";
+  region: "JP" | "GLOBAL" | "DOMESTIC";
   title: string;
   summary: string | null;
   detailContent: string | null;
@@ -12,6 +12,8 @@ type NewsArticle = {
   sourceUrl: string;
   publishedAt: string | null;
   isRead: boolean;
+  importanceScore: number | null;
+  importanceReason: string | null;
 };
 
 type Reminder = {
@@ -26,9 +28,16 @@ type Reminder = {
 type ApiError = { error?: string };
 
 type NewsFetchResult = {
-  added: { JP: number; GLOBAL: number };
+  added: { JP: number; GLOBAL: number; DOMESTIC: number };
+  ai: { enabled: boolean; processed: number };
   errors: { source: string; message: string }[];
 };
+
+const REGION_TABS = [
+  { value: "JP", label: "日本セキュリティ" },
+  { value: "GLOBAL", label: "海外セキュリティ" },
+  { value: "DOMESTIC", label: "国内重要ニュース" },
+] as const;
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -77,7 +86,8 @@ export default function Dashboard() {
   const [articles, setArticles] = useState<NewsArticle[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [today, setToday] = useState("");
-  const [region, setRegion] = useState<"JP" | "GLOBAL">("JP");
+  const [region, setRegion] = useState<NewsArticle["region"]>("JP");
+  const [sortMode, setSortMode] = useState<"importance" | "newest">("importance");
   const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
   const [title, setTitle] = useState("");
   const [remindAt, setRemindAt] = useState("");
@@ -88,10 +98,21 @@ export default function Dashboard() {
   const [saving, setSaving] = useState(false);
   const [fetchingNews, setFetchingNews] = useState(false);
 
-  const visibleArticles = useMemo(
-    () => articles.filter((article) => article.region === region),
-    [articles, region],
-  );
+  const visibleArticles = useMemo(() => {
+    return articles
+      .filter((article) => article.region === region)
+      .sort((left, right) => {
+        if (sortMode === "importance") {
+          const importanceDifference =
+            (right.importanceScore ?? 50) - (left.importanceScore ?? 50);
+          if (importanceDifference !== 0) return importanceDifference;
+        }
+
+        const leftPublishedAt = left.publishedAt ? Date.parse(left.publishedAt) : 0;
+        const rightPublishedAt = right.publishedAt ? Date.parse(right.publishedAt) : 0;
+        return rightPublishedAt - leftPublishedAt || right.id - left.id;
+      });
+  }, [articles, region, sortMode]);
   const openReminders = reminders.filter((reminder) => !reminder.isCompleted);
   const completedReminders = reminders.filter((reminder) => reminder.isCompleted);
 
@@ -232,11 +253,15 @@ export default function Dashboard() {
       });
       await loadData();
       setNotice(
-        `JP ${result.added.JP}件、GLOBAL ${result.added.GLOBAL}件の新着ニュースを取得しました。`,
+        `新規取得: JP ${result.added.JP}件、GLOBAL ${result.added.GLOBAL}件、国内ニュース ${result.added.DOMESTIC}件。${
+          result.ai.enabled
+            ? `AI判定 ${result.ai.processed}件`
+            : "GEMINI_API_KEY未設定のためAI判定は未実行"
+        }`,
       );
       if (result.errors.length > 0) {
         setError(
-          `取得できなかったフィード: ${result.errors
+          `取得またはAI処理で問題があった項目: ${result.errors
             .map((feed) => `${feed.source}（${feed.message}）`)
             .join("、")}`,
         );
@@ -340,24 +365,53 @@ export default function Dashboard() {
             </div>
           </div>
 
-          <div className="mb-5 flex w-fit rounded-lg border border-[#27323e] bg-[#0b1016] p-1">
-            {(["JP", "GLOBAL"] as const).map((value) => (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap rounded-lg border border-[#27323e] bg-[#0b1016] p-1">
+              {REGION_TABS.map(({ value, label }) => (
+                <button
+                  key={value}
+                  onClick={() => setRegion(value)}
+                  className={`rounded-md px-4 py-2 text-xs font-semibold transition ${
+                    region === value
+                      ? "bg-[#203c35] text-[#8de8c1] shadow-sm"
+                      : "text-[#8491a0] hover:text-[#e8edf2]"
+                  }`}
+                  aria-pressed={region === value}
+                >
+                  {label}
+                  <span className="ml-2 opacity-70">
+                    {articles.filter((item) => item.region === value).length}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div
+              className="flex rounded-lg border border-[#27323e] bg-[#0b1016] p-1"
+              aria-label="ニュースの並び順"
+            >
               <button
-                key={value}
-                onClick={() => setRegion(value)}
-                className={`rounded-md px-4 py-2 text-xs font-semibold transition ${
-                  region === value
-                    ? "bg-[#203c35] text-[#8de8c1] shadow-sm"
+                onClick={() => setSortMode("importance")}
+                aria-pressed={sortMode === "importance"}
+                className={`rounded-md px-3 py-2 text-xs font-medium transition ${
+                  sortMode === "importance"
+                    ? "bg-[#25313b] text-[#e2e9ef]"
                     : "text-[#8491a0] hover:text-[#e8edf2]"
                 }`}
-                aria-pressed={region === value}
               >
-                {value === "JP" ? "日本 / JP" : "世界 / GLOBAL"}
-                <span className="ml-2 opacity-70">
-                  {articles.filter((item) => item.region === value).length}
-                </span>
+                重要度順（AI推奨）
               </button>
-            ))}
+              <button
+                onClick={() => setSortMode("newest")}
+                aria-pressed={sortMode === "newest"}
+                className={`rounded-md px-3 py-2 text-xs font-medium transition ${
+                  sortMode === "newest"
+                    ? "bg-[#25313b] text-[#e2e9ef]"
+                    : "text-[#8491a0] hover:text-[#e8edf2]"
+                }`}
+              >
+                新着順
+              </button>
+            </div>
           </div>
 
           {loading && articles.length === 0 ? (
@@ -395,6 +449,22 @@ export default function Dashboard() {
                   <p className="mt-2 line-clamp-3 whitespace-pre-line text-[13px] leading-[1.75] text-[#9aa6b3]">
                     {article.summary || "要約はまだありません。"}
                   </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+                        (article.importanceScore ?? 50) >= 80
+                          ? "border-[#684247] bg-[#331f25] text-[#ffaaa8]"
+                          : (article.importanceScore ?? 50) >= 60
+                            ? "border-[#665533] bg-[#302a1c] text-[#f0cf83]"
+                            : "border-[#315447] bg-[#172a24] text-[#91daba]"
+                      }`}
+                    >
+                      重要度 {article.importanceScore ?? 50}
+                    </span>
+                    <span className="text-[11px] leading-5 text-[#8492a1]">
+                      {article.importanceReason || "AI未判定"}
+                    </span>
+                  </div>
                   <div className="mt-3 flex items-center gap-1 text-[11px] font-medium text-[#70e1b5] opacity-80 group-hover:opacity-100">
                     詳細を読む <ArrowIcon />
                   </div>

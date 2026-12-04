@@ -1,8 +1,9 @@
 import Parser from "rss-parser";
 import { apiError } from "@/lib/api-error";
 import { getDb } from "@/lib/db";
+import { enrichNewsArticles, type NewsEnrichmentInput } from "@/lib/gemini-news";
 
-type FeedRegion = "JP" | "GLOBAL";
+type FeedRegion = "JP" | "GLOBAL" | "DOMESTIC";
 
 type FeedDefinition = {
   name: string;
@@ -38,6 +39,8 @@ const FEEDS: FeedDefinition[] = [
   { name: "Zenn", region: "JP", url: "https://zenn.dev/topics/security/feed" },
   { name: "The Hacker News", region: "GLOBAL", url: "https://feeds.feedburner.com/TheHackersNews" },
   { name: "BleepingComputer", region: "GLOBAL", url: "https://www.bleepingcomputer.com/feed/" },
+  { name: "NHKニュース", region: "DOMESTIC", url: "https://www.nhk.or.jp/rss/news/cat0.xml" },
+  { name: "Yahoo!ニュース・トピックス", region: "DOMESTIC", url: "https://news.yahoo.co.jp/rss/topics/top-picks.xml" },
 ];
 
 const MAX_FEED_SIZE = 2_000_000;
@@ -141,10 +144,12 @@ function errorMessage(reason: unknown) {
 }
 
 async function fetchAndSaveNews() {
-  const results = await Promise.allSettled(FEEDS.map(async (feed) => ({
-    feed,
-    articles: await fetchFeed(feed),
-  })));
+  const results = await Promise.allSettled(
+    FEEDS.map(async (feed) => ({
+      feed,
+      articles: await fetchFeed(feed),
+    })),
+  );
   const articles: ArticleInsert[] = [];
   const errors: { source: string; message: string }[] = [];
 
@@ -159,10 +164,11 @@ async function fetchAndSaveNews() {
     }
   });
 
-  const added = { JP: 0, GLOBAL: 0 };
+  const added = { JP: 0, GLOBAL: 0, DOMESTIC: 0 };
+  const apiKey = process.env.GEMINI_API_KEY;
+  const db = articles.length > 0 || apiKey ? getDb() : null;
 
-  if (articles.length > 0) {
-    const db = getDb();
+  if (articles.length > 0 && db) {
     const inserted = await db`
       INSERT INTO news_articles (
         region, title, summary, detail_content, source_name, source_url, published_at
@@ -185,10 +191,73 @@ async function fetchAndSaveNews() {
     for (const article of inserted) {
       if (article.region === "JP") added.JP += 1;
       else if (article.region === "GLOBAL") added.GLOBAL += 1;
+      else if (article.region === "DOMESTIC") added.DOMESTIC += 1;
     }
   }
 
-  return Response.json({ added, errors });
+  let aiProcessed = 0;
+  if (apiKey && db) {
+    const pending = await db`
+      SELECT id, region, title, summary, detail_content AS "detailContent"
+      FROM news_articles
+      WHERE importance_reason IS NULL
+      ORDER BY created_at DESC
+      LIMIT 100
+    `;
+    const enrichmentInputs = pending as NewsEnrichmentInput[];
+    const enrichment = await enrichNewsArticles(enrichmentInputs, apiKey);
+    errors.push(...enrichment.errors);
+
+    const pendingById = new Map(enrichmentInputs.map((article) => [article.id, article]));
+    const updates = enrichment.processed.map((result) => {
+      const original = pendingById.get(result.id);
+      const isGlobal = original?.region === "GLOBAL";
+      const translatedDetail =
+        isGlobal && original && result.translatedDetail
+          ? `${result.translatedDetail}\n\n原文タイトル: ${original.title}`
+          : null;
+
+      return {
+        id: result.id,
+        importance_score: result.importanceScore,
+        importance_reason: result.importanceReason,
+        title: isGlobal ? result.translatedTitle : null,
+        summary:
+          isGlobal && original && original.summary !== null
+            ? result.translatedSummary || original.summary
+            : null,
+        detail_content: translatedDetail,
+      };
+    });
+
+    if (updates.length > 0) {
+      const saved = await db`
+        UPDATE news_articles AS article
+        SET importance_score = enrichment.importance_score,
+            importance_reason = enrichment.importance_reason,
+            title = COALESCE(enrichment.title, article.title),
+            summary = COALESCE(enrichment.summary, article.summary),
+            detail_content = COALESCE(enrichment.detail_content, article.detail_content)
+        FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS enrichment(
+          id INTEGER,
+          importance_score INTEGER,
+          importance_reason TEXT,
+          title TEXT,
+          summary TEXT,
+          detail_content TEXT
+        )
+        WHERE article.id = enrichment.id
+        RETURNING article.id
+      `;
+      aiProcessed = saved.length;
+    }
+  }
+
+  return Response.json({
+    added,
+    ai: { enabled: Boolean(apiKey), processed: aiProcessed },
+    errors,
+  });
 }
 
 export async function POST() {
