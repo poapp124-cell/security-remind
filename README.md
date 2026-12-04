@@ -40,6 +40,6 @@
 
 プロジェクトの Settings → Environment Variables に `DATABASE_URL` を登録してデプロイしてください。デプロイ先から Neon に接続できるよう、Neon の接続文字列とネットワーク設定も確認してください。
 
-RSS の定期実行を有効にする場合は `CRON_SECRET` を登録し、Vercel Cron から `GET /api/news/fetch` を呼び出すスケジュールを設定してください。ダッシュボードの「最新ニュースを取得」ボタンは認証不要の `POST` を使います。
+[`vercel.json`](./vercel.json) は毎日 22:00 UTC（日本時間 07:00）に `GET /api/news/fetch` を実行します。RSS の定期実行には `CRON_SECRET` を登録してください。ダッシュボードの「最新ニュースを取得」ボタンは認証不要の `POST` を使います。スケジュールを変更する場合は `vercel.json` の cron 式を調整してください。
 
 このアプリ自体に認証機能はありません。個人利用のために公開デプロイする場合は、URLを第三者が利用できないよう Vercel の Deployment Protection などでアクセスを制限してください。
