@@ -28,7 +28,7 @@ type GeminiResult = {
   errors: { source: string; message: string }[];
 };
 
-const MODEL = "gemini-2.5-flash";
+const MODEL = "gemini-3.8-flash";
 const MAX_BATCH_ARTICLES = 20;
 const MAX_BATCH_CHARACTERS = 24_000;
 
@@ -188,7 +188,10 @@ async function analyzeBatch(
   );
 
   if (!response.ok) {
-    throw new Error(`Gemini APIがHTTP ${response.status}を返しました。`);
+    const details = (await response.text()).slice(0, 200);
+    throw new Error(
+      `Gemini API（${MODEL}）がHTTP ${response.status}を返しました。${details ? ` ${details}` : ""}`,
+    );
   }
 
   const body = (await response.json()) as GeminiResponse;
