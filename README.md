@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Security Morning Brief
 
-## Getting Started
+個人利用向けのセキュリティニュースと学習リマインダーです。Next.js App Router、TypeScript、Tailwind CSS、Neon PostgreSQL で動作します。
 
-First, run the development server:
+## セットアップ
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Neon コンソールでプロジェクトとデータベースを作成し、接続文字列（pooled connection string 推奨）を取得します。
+2. リポジトリのルートにある `.env.local` に、Neon の接続文字列を設定します。
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+   ```dotenv
+   DATABASE_URL="postgresql://USER:PASSWORD@HOST/neondb?sslmode=require"
+   CRON_SECRET="long-random-secret"
+   ```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+   `USER`、`PASSWORD`、`HOST` は Neon が発行した値に置き換えてください。`CRON_SECRET` は任意ですが、Vercel Cron を使う場合は十分に長いランダム値を設定し、Vercel の環境変数にも登録してください。`.env.local` は Git 管理対象外です。秘密情報に `NEXT_PUBLIC_` 接頭辞は付けないでください。
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+3. Neon SQL Editor で `db/schema.sql` を実行し、テーブルを作成します。
+4. 同じ SQL Editor で `db/seed.sql` を実行し、日本・世界の記事を各3件登録します。記事は UI 確認用の架空サンプルで、リンク先も `example.com` です。
+5. ローカルで起動します。
 
-## Learn More
+   ```bash
+   npm install
+   npm run dev
+   ```
 
-To learn more about Next.js, take a look at the following resources:
+   [http://localhost:3000](http://localhost:3000) を開きます。`DATABASE_URL` がない場合でも画面は表示されますが、API は設定が必要な旨を返します。
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## API
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- `GET /api/news?region=JP|GLOBAL` — ニュース一覧（region 省略時は全件）
+- `POST /api/news/fetch` — 5つのRSSから最新記事を取得して重複を避けて保存
+- `GET /api/news/fetch` — Vercel Cron 用。`CRON_SECRET` 設定時は `Authorization: Bearer <CRON_SECRET>` が必要
+- `PATCH /api/news/:id` — `{ "isRead": true }` で既読状態を更新
+- `GET /api/reminders` — 期限順のリマインダー一覧
+- `POST /api/reminders` — `{ "title": "...", "remindAt": "ISO日時", "relatedNewsId": 1 }`
+- `PATCH /api/reminders/:id` — `{ "isCompleted": true }` で完了状態を更新
+- `DELETE /api/reminders/:id` — リマインダー削除
 
-## Deploy on Vercel
+## Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+プロジェクトの Settings → Environment Variables に `DATABASE_URL` を登録してデプロイしてください。デプロイ先から Neon に接続できるよう、Neon の接続文字列とネットワーク設定も確認してください。
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+RSS の定期実行を有効にする場合は `CRON_SECRET` を登録し、Vercel Cron から `GET /api/news/fetch` を呼び出すスケジュールを設定してください。ダッシュボードの「最新ニュースを取得」ボタンは認証不要の `POST` を使います。
+
+このアプリ自体に認証機能はありません。個人利用のために公開デプロイする場合は、URLを第三者が利用できないよう Vercel の Deployment Protection などでアクセスを制限してください。
