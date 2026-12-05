@@ -3,6 +3,14 @@
     {
       "path": "/api/news/fetch",
       "schedule": "0 22 * * *"
+    },
+    {
+      "path": "/api/line/daily-reminder",
+      "schedule": "0 23 * * *"
+    },
+    {
+      "path": "/api/line/daily-reminder",
+      "schedule": "0 12 * * *"
     }
   ]
 }

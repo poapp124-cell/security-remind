@@ -1,0 +1,66 @@
+import { apiError } from "@/lib/api-error";
+import { getDb } from "@/lib/db";
+import {
+  applyNewsRetention,
+  reprocessNewsArticles,
+} from "@/lib/news-maintenance";
+import { notifyPendingImportantNews } from "@/lib/news-line-notify";
+
+export async function GET() {
+  try {
+    const db = getDb();
+    const [stats] = await db`
+      SELECT COUNT(*)::INTEGER AS "totalArticles",
+             COUNT(*) FILTER (WHERE importance_score >= 85)::INTEGER AS "archiveArticles"
+      FROM news_articles
+    `;
+
+    return Response.json(stats);
+  } catch (error) {
+    return apiError(error);
+  }
+}
+
+export async function POST(request: Request) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: "JSON形式のリクエストが必要です。" }, { status: 400 });
+  }
+
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("action" in body) ||
+    (body.action !== "cleanup" && body.action !== "reprocess")
+  ) {
+    return Response.json({ error: "実行するメンテナンス処理を指定してください。" }, { status: 400 });
+  }
+
+  try {
+    const db = getDb();
+    if (body.action === "cleanup") {
+      const deleted = await applyNewsRetention(db);
+      return Response.json({ deleted });
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return Response.json(
+        { error: "GEMINI_API_KEYが設定されていないため再処理できません。" },
+        { status: 503 },
+      );
+    }
+
+    const result = await reprocessNewsArticles(db, apiKey);
+    const lineNotifications = await notifyPendingImportantNews(db);
+    return Response.json({
+      ...result,
+      lineNotified: lineNotifications.notified,
+      errors: [...result.errors, ...lineNotifications.errors],
+    });
+  } catch (error) {
+    return apiError(error);
+  }
+}

@@ -1,7 +1,11 @@
 import Parser from "rss-parser";
 import { apiError } from "@/lib/api-error";
 import { getDb } from "@/lib/db";
-import { enrichNewsArticles, type NewsEnrichmentInput } from "@/lib/gemini-news";
+import {
+  applyNewsRetention,
+  reprocessNewsArticles,
+} from "@/lib/news-maintenance";
+import { notifyPendingImportantNews } from "@/lib/news-line-notify";
 
 type FeedRegion = "JP" | "GLOBAL" | "DOMESTIC";
 
@@ -166,9 +170,9 @@ async function fetchAndSaveNews() {
 
   const added = { JP: 0, GLOBAL: 0, DOMESTIC: 0 };
   const apiKey = process.env.GEMINI_API_KEY;
-  const db = articles.length > 0 || apiKey ? getDb() : null;
+  const db = getDb();
 
-  if (articles.length > 0 && db) {
+  if (articles.length > 0) {
     const inserted = await db`
       INSERT INTO news_articles (
         region, title, summary, detail_content, source_name, source_url, published_at
@@ -195,67 +199,22 @@ async function fetchAndSaveNews() {
     }
   }
 
+  const deleted = await applyNewsRetention(db);
   let aiProcessed = 0;
-  if (apiKey && db) {
-    const pending = await db`
-      SELECT id, region, title, summary, detail_content AS "detailContent"
-      FROM news_articles
-      WHERE importance_reason IS NULL
-      ORDER BY created_at DESC
-      LIMIT 100
-    `;
-    const enrichmentInputs = pending as NewsEnrichmentInput[];
-    const enrichment = await enrichNewsArticles(enrichmentInputs, apiKey);
+  if (apiKey) {
+    const enrichment = await reprocessNewsArticles(db, apiKey);
     errors.push(...enrichment.errors);
-
-    const pendingById = new Map(enrichmentInputs.map((article) => [article.id, article]));
-    const updates = enrichment.processed.map((result) => {
-      const original = pendingById.get(result.id);
-      const isGlobal = original?.region === "GLOBAL";
-      const translatedDetail =
-        isGlobal && original && result.translatedDetail
-          ? `${result.translatedDetail}\n\n原文タイトル: ${original.title}`
-          : null;
-
-      return {
-        id: result.id,
-        importance_score: result.importanceScore,
-        importance_reason: result.importanceReason,
-        title: isGlobal ? result.translatedTitle : null,
-        summary:
-          isGlobal && original && original.summary !== null
-            ? result.translatedSummary || original.summary
-            : null,
-        detail_content: translatedDetail,
-      };
-    });
-
-    if (updates.length > 0) {
-      const saved = await db`
-        UPDATE news_articles AS article
-        SET importance_score = enrichment.importance_score,
-            importance_reason = enrichment.importance_reason,
-            title = COALESCE(enrichment.title, article.title),
-            summary = COALESCE(enrichment.summary, article.summary),
-            detail_content = COALESCE(enrichment.detail_content, article.detail_content)
-        FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS enrichment(
-          id INTEGER,
-          importance_score INTEGER,
-          importance_reason TEXT,
-          title TEXT,
-          summary TEXT,
-          detail_content TEXT
-        )
-        WHERE article.id = enrichment.id
-        RETURNING article.id
-      `;
-      aiProcessed = saved.length;
-    }
+    aiProcessed = enrichment.processed;
   }
+
+  const lineNotifications = await notifyPendingImportantNews(db);
+  errors.push(...lineNotifications.errors);
 
   return Response.json({
     added,
+    deleted,
     ai: { enabled: Boolean(apiKey), processed: aiProcessed },
+    line: { notified: lineNotifications.notified },
     errors,
   });
 }

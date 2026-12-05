@@ -10,12 +10,16 @@ CREATE TABLE IF NOT EXISTS news_articles (
   is_read BOOLEAN DEFAULT FALSE,
   importance_score INTEGER DEFAULT 50,
   importance_reason TEXT,
+  line_notified_at TIMESTAMP WITH TIME ZONE,
+  line_notification_claimed_at TIMESTAMP WITH TIME ZONE,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 ALTER TABLE news_articles
   ADD COLUMN IF NOT EXISTS importance_score INTEGER DEFAULT 50,
-  ADD COLUMN IF NOT EXISTS importance_reason TEXT;
+  ADD COLUMN IF NOT EXISTS importance_reason TEXT,
+  ADD COLUMN IF NOT EXISTS line_notified_at TIMESTAMP WITH TIME ZONE,
+  ADD COLUMN IF NOT EXISTS line_notification_claimed_at TIMESTAMP WITH TIME ZONE;
 
 ALTER TABLE news_articles
   DROP CONSTRAINT IF EXISTS news_articles_region_check;
@@ -36,6 +40,10 @@ CREATE TABLE IF NOT EXISTS reminders (
 
 CREATE INDEX IF NOT EXISTS news_articles_region_published_at_idx
   ON news_articles (region, published_at DESC);
+
+CREATE INDEX IF NOT EXISTS news_articles_line_pending_idx
+  ON news_articles (importance_score DESC, created_at DESC)
+  WHERE line_notified_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS reminders_remind_at_idx
   ON reminders (remind_at ASC);
