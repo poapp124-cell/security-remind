@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Securityニュース",
-  description: "セキュリティニュースと学習リマインダー",
+  description: "セキュリティニュースと学習メモ",
   icons: {
     icon: "/security-icon.png",
     shortcut: "/security-icon.png",

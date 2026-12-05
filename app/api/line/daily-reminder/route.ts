@@ -1,6 +1,7 @@
 import { apiError } from "@/lib/api-error";
 import { getDb } from "@/lib/db";
 import { sendLinePushMessage } from "@/lib/line-notify";
+import { getNotificationPreferences } from "@/lib/notification-preferences";
 
 function getTokyoDate() {
   const parts = new Map(
@@ -36,6 +37,11 @@ export async function GET(request: Request) {
 
   try {
     const db = getDb();
+    const preferences = await getNotificationPreferences(db);
+    if (!preferences.dailyReminderEnabled) {
+      return Response.json({ sent: false, skipped: true, reason: "通知は設定画面でOFFです。" });
+    }
+
     const tokyoDate = getTokyoDate();
     const [newsStats] = await db`
       SELECT COUNT(*) FILTER (
@@ -70,7 +76,7 @@ export async function GET(request: Request) {
     `;
 
     const message = [
-      "今日もセキュリティニュースと学習リマインダーを確認しよう！",
+      "今日もセキュリティニュースと学習メモを確認しよう！",
       "",
       `本日の未読ニュース: ${newsStats.unreadNewsCount}件`,
       "",
@@ -82,7 +88,7 @@ export async function GET(request: Request) {
           )
         : ["- 注目ニュースはありません。"]),
       "",
-      `未完了の学習リマインダー: ${reminderStats.openReminderCount}件`,
+      `未完了の学習メモ: ${reminderStats.openReminderCount}件`,
       ...(tasks.length > 0
         ? tasks.map((task) => `- ${Array.from(task.title).slice(0, 300).join("")}`)
         : ["- タスクはありません。"]),

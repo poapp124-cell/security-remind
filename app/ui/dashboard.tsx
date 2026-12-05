@@ -36,19 +36,27 @@ type NewsFetchResult = {
 
 type DashboardView = "news" | "archive" | "reminders" | "settings";
 type ArchiveRegion = "ALL" | NewsArticle["region"];
-type SettingsStats = { totalArticles: number; archiveArticles: number };
+type SettingsData = {
+  totalArticles: number;
+  archiveArticles: number;
+  notifications: {
+    importantNewsEnabled: boolean;
+    dailyReminderEnabled: boolean;
+  };
+};
 type MaintenanceAction = "cleanup" | "reprocess";
+type NotificationKey = "importantNewsEnabled" | "dailyReminderEnabled";
 
 const REGION_TABS = [
-  { value: "JP", label: "日本セキュリティ / JP" },
-  { value: "GLOBAL", label: "海外セキュリティ / GLOBAL" },
-  { value: "DOMESTIC", label: "国内重要ニュース / DOMESTIC" },
+  { value: "JP", label: "日本のセキュリティ" },
+  { value: "GLOBAL", label: "海外のセキュリティ" },
+  { value: "DOMESTIC", label: "国内の重要ニュース" },
 ] as const;
 
 const NAV_ITEMS: { href: string; view: DashboardView; label: string }[] = [
   { href: "/", view: "news", label: "ニュース" },
   { href: "/archive", view: "archive", label: "重要アーカイブ" },
-  { href: "/reminders", view: "reminders", label: "学習リマインダー" },
+  { href: "/reminders", view: "reminders", label: "学習メモ" },
   { href: "/settings", view: "settings", label: "設定" },
 ];
 
@@ -69,27 +77,12 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return result;
 }
 
-function localDateTimeValue(date: Date) {
-  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return localDate.toISOString().slice(0, 16);
-}
-
 function formatDate(value: string | null) {
   if (!value) return "日付未設定";
 
   return new Intl.DateTimeFormat("ja-JP", {
     month: "short",
     day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
-}
-
-function formatReminderDate(value: string) {
-  return new Intl.DateTimeFormat("ja-JP", {
-    month: "short",
-    day: "numeric",
-    weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(value));
@@ -106,16 +99,16 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   const [sortMode, setSortMode] = useState<"importance" | "newest">("importance");
   const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
   const [title, setTitle] = useState("");
-  const [remindAt, setRemindAt] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [fetchingNews, setFetchingNews] = useState(false);
   const [testingLine, setTestingLine] = useState(false);
-  const [settingsStats, setSettingsStats] = useState<SettingsStats | null>(null);
+  const [settingsData, setSettingsData] = useState<SettingsData | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [maintenanceAction, setMaintenanceAction] = useState<MaintenanceAction | null>(null);
+  const [savingNotification, setSavingNotification] = useState<NotificationKey | null>(null);
 
   const visibleArticles = useMemo(() => {
     return articles
@@ -155,7 +148,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   const loadSettingsStats = useCallback(async () => {
     setSettingsLoading(true);
     try {
-      setSettingsStats(await requestJson<SettingsStats>("/api/settings"));
+      setSettingsData(await requestJson<SettingsData>("/api/settings"));
     } catch (statsError) {
       setError(
         statsError instanceof Error
@@ -200,7 +193,6 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
           timeZone: "Asia/Tokyo",
         }).format(new Date()),
       );
-      setRemindAt(localDateTimeValue(new Date(Date.now() + 24 * 60 * 60 * 1000)));
       void loadData();
     }, 0);
 
@@ -254,13 +246,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
         method: "POST",
         body: JSON.stringify({
           title,
-          remindAt: new Date(remindAt).toISOString(),
+          remindAt: new Date().toISOString(),
           relatedNewsId: null,
         }),
       });
       setTitle("");
-      setRemindAt(localDateTimeValue(new Date(Date.now() + 24 * 60 * 60 * 1000)));
-      setNotice("リマインダーを追加しました。");
+      setNotice("学習メモを追加しました。");
       await loadData();
     } catch (actionError) {
       setError(
@@ -307,7 +298,11 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
       const result = await requestJson<NewsFetchResult>("/api/news/fetch", {
         method: "POST",
       });
-      await loadData();
+      if (view === "settings") {
+        await loadSettingsStats();
+      } else {
+        await loadData();
+      }
       setNotice(
         `新規取得: JP ${result.added.JP}件、GLOBAL ${result.added.GLOBAL}件、国内ニュース ${result.added.DOMESTIC}件。${
           result.ai.enabled
@@ -394,6 +389,37 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
     }
   }
 
+  async function updateNotificationPreference(
+    key: NotificationKey,
+    enabled: boolean,
+  ) {
+    if (!settingsData || savingNotification) return;
+    const notifications = { ...settingsData.notifications, [key]: enabled };
+    setSavingNotification(key);
+    setError("");
+
+    try {
+      const result = await requestJson<{ notifications: SettingsData["notifications"] }>(
+        "/api/settings",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            action: "notifications",
+            ...notifications,
+          }),
+        },
+      );
+      setSettingsData({ ...settingsData, notifications: result.notifications });
+      setNotice("通知設定を保存しました。");
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error ? saveError.message : "通知設定を保存できませんでした。",
+      );
+    } finally {
+      setSavingNotification(null);
+    }
+  }
+
   async function prepareNewsReminder(article: NewsArticle) {
     setSaving(true);
     setError("");
@@ -409,7 +435,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
         }),
       });
       setSelectedArticle(null);
-      setNotice("復習リマインダーを追加しました（期限は24時間後です）。");
+      setNotice("復習メモを追加しました。");
     } catch (actionError) {
       setError(
         actionError instanceof Error
@@ -422,13 +448,9 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   }
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 pb-12 pt-6 sm:px-7 lg:px-10">
+    <main className="app-shell mx-auto min-h-screen w-full max-w-[1440px] px-4 pb-12 pt-6 sm:px-7 lg:px-10">
       <header className="mb-6 flex flex-col gap-5 border-b border-[#202a35] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-[#70e1b5]">
-            <span className="inline-block size-2 rounded-full bg-[#70e1b5] shadow-[0_0_12px_#70e1b5]" />
-            Personal security briefing
-          </div>
           <h1 className="text-2xl font-semibold tracking-tight text-[#f1f5f8] sm:text-[30px]">
             Securityニュース
           </h1>
@@ -442,7 +464,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
           </span>
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#718092]">
-              Today
+              今日の日付
             </p>
             <p className="mt-0.5 text-sm font-medium text-[#dce4eb]">{today}</p>
           </div>
@@ -505,17 +527,13 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
         <section className="min-w-0 rounded-2xl border border-[#202a35] bg-[#10161e]/90 p-4 sm:p-6">
           <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
             <div>
-              <div className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.15em] text-[#70e1b5]">
-                <PulseIcon />
-                Intelligence feed
-              </div>
               <h2 className="text-lg font-semibold text-[#edf2f6]">
                 {view === "archive" ? "重要アーカイブ" : "セキュリティニュース"}
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs text-[#778596]">
-                {visibleArticles.length} ARTICLES
+                {visibleArticles.length} 件
               </span>
               {view === "news" && (
                 <button
@@ -742,25 +760,21 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
         {view === "reminders" && (
         <aside className="rounded-2xl border border-[#202a35] bg-[#10161e]/90 p-4 sm:p-6">
           <div className="mb-5">
-            <div className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.15em] text-[#e5b968]">
-              <CheckIcon />
-              Learning queue
-            </div>
             <div className="flex items-end justify-between gap-3">
-              <h2 className="text-lg font-semibold text-[#edf2f6]">学習リマインダー</h2>
-              <span className="text-xs text-[#778596]">{openReminders.length} ACTIVE</span>
+              <h2 className="text-lg font-semibold text-[#edf2f6]">学習メモ</h2>
+              <span className="text-sm text-[#778596]">未完了 {openReminders.length} 件</span>
             </div>
           </div>
 
           <form
             onSubmit={addReminder}
-            className="mb-6 rounded-xl border border-[#28333f] bg-[#0d131a] p-4"
+            className="mb-6 flex flex-col gap-3 rounded-xl border border-[#28333f] bg-[#0d131a] p-4 sm:flex-row"
           >
             <label
               htmlFor="reminder-title"
-              className="mb-2 block text-xs font-medium text-[#bbc5cf]"
+              className="sr-only"
             >
-              タスク
+              学習メモのタイトル
             </label>
             <input
               id="reminder-title"
@@ -768,38 +782,21 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               onChange={(event) => setTitle(event.target.value)}
               required
               maxLength={300}
-              placeholder="例: 多要素認証の設定を見直す"
-              className="mb-3 h-10 w-full rounded-lg border border-[#28333f] bg-[#111922] px-3 text-sm text-[#e8edf2] outline-none placeholder:text-[#657282] focus:border-[#4a8d70]"
-            />
-            <label
-              htmlFor="reminder-date"
-              className="mb-2 block text-xs font-medium text-[#bbc5cf]"
-            >
-              リマインド日時
-            </label>
-            <input
-              id="reminder-date"
-              type="datetime-local"
-              value={remindAt}
-              onChange={(event) => setRemindAt(event.target.value)}
-              required
-              className="mb-3 h-10 w-full rounded-lg border border-[#28333f] bg-[#111922] px-3 text-sm text-[#d6dee6] outline-none [color-scheme:dark] focus:border-[#4a8d70]"
+              placeholder="例: パスワード管理の基本を復習する"
+              className="h-12 w-full min-w-0 flex-1 rounded-lg border border-[#28333f] bg-[#111922] px-4 text-base text-[#e8edf2] outline-none placeholder:text-[#657282] focus:border-[#4a8d70]"
             />
             <button
               type="submit"
               disabled={saving}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#70e1b5] px-4 text-sm font-semibold text-[#0b1712] transition hover:bg-[#8debc4] disabled:cursor-wait disabled:opacity-60"
+              className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#70e1b5] px-5 text-sm font-semibold text-[#0b1712] transition hover:bg-[#8debc4] disabled:cursor-wait disabled:opacity-60"
             >
               <PlusIcon />
-              {saving ? "追加中…" : "リマインダーを追加"}
+              {saving ? "追加中…" : "メモを追加"}
             </button>
           </form>
 
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#96a3b1]">
-              次のタスク
-            </h3>
-            <span className="text-[11px] text-[#687687]">期限順</span>
+            <h3 className="text-sm font-semibold text-[#96a3b1]">メモ一覧</h3>
           </div>
           {openReminders.length ? (
             <ul className="space-y-2.5">
@@ -814,8 +811,8 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
             </ul>
           ) : (
             <EmptyState
-              title="予定はありません"
-              description="学習タスクを追加して、次の一歩を決めましょう。"
+            title="学習メモはまだありません"
+              description="思いついた学びをメモしておきましょう。"
             />
           )}
 
@@ -841,64 +838,111 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
 
         {view === "settings" && (
           <section className="rounded-2xl border border-[#202a35] bg-[#10161e]/90 p-4 sm:p-6">
-            <div className="mb-5">
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.15em] text-[#70e1b5]">
-                Storage & maintenance
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-[#edf2f6]">通知と更新</h3>
+              <p className="mt-1 text-sm text-[#8895a4]">
+                ニュースの取得とLINE通知を管理できます。
               </p>
-              <h3 className="text-lg font-semibold text-[#edf2f6]">保存ルールと統計</h3>
             </div>
 
-            <div className="mb-5 grid gap-3 sm:grid-cols-2">
-              <StatCard
-                label="現在の総記事数"
-                value={settingsLoading ? "…" : settingsStats?.totalArticles ?? "—"}
-                suffix={settingsLoading || !settingsStats ? "" : "件"}
-              />
-              <StatCard
-                label="重要アーカイブ（重要度85以上）"
-                value={settingsLoading ? "…" : settingsStats?.archiveArticles ?? "—"}
-                suffix={settingsLoading || !settingsStats ? "" : "件"}
-              />
-            </div>
-
-            <p className="rounded-xl border border-[#28333f] bg-[#0d131a] p-4 text-sm leading-6 text-[#b8c3cd]">
-              重要度85以上の記事は365日（最大200件まで）保存、通常記事（重要度85未満または未採点）は7日で自動削除されます。
-            </p>
-
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-2">
               <button
-                onClick={() => void runMaintenance("cleanup")}
-                disabled={maintenanceAction !== null}
-                className="min-h-12 rounded-lg border border-[#684247] bg-[#331f25] px-4 py-3 text-sm font-semibold text-[#ffb5b1] transition hover:bg-[#40252c] disabled:cursor-wait disabled:opacity-60"
-              >
-                {maintenanceAction === "cleanup"
-                  ? "整理中…"
-                  : "7日以上前の通常記事を今すぐ整理（削除）"}
-              </button>
-              <button
-                onClick={() => void runMaintenance("reprocess")}
-                disabled={maintenanceAction !== null}
+                onClick={() => void fetchLatestNews()}
+                disabled={fetchingNews}
                 className="min-h-12 rounded-lg border border-[#315c4d] bg-[#173128] px-4 py-3 text-sm font-semibold text-[#9de8c5] transition hover:bg-[#1c3b2e] disabled:cursor-wait disabled:opacity-60"
               >
-                {maintenanceAction === "reprocess"
-                  ? "再処理中…"
-                  : "未翻訳・未採点の記事を再処理（最大20件）"}
+                <span className="flex items-center justify-center gap-2">
+                  <RefreshIcon spinning={fetchingNews} />
+                  {fetchingNews ? "ニュースを取得中…" : "今すぐニュースを取得"}
+                </span>
+              </button>
+              <button
+                onClick={() => void testLineNotification()}
+                disabled={testingLine}
+                className="min-h-12 rounded-lg border border-[#315c4d] bg-[#173128] px-4 py-3 text-sm font-semibold text-[#9de8c5] transition hover:bg-[#1c3b2e] disabled:cursor-wait disabled:opacity-60"
+              >
+                {testingLine ? "LINE通知を送信中…" : "LINEテスト通知を送信"}
               </button>
             </div>
-            <button
-              onClick={() => void testLineNotification()}
-              disabled={testingLine}
-              className="mt-3 min-h-12 w-full rounded-lg border border-[#315c4d] bg-[#173128] px-4 py-3 text-sm font-semibold text-[#9de8c5] transition hover:bg-[#1c3b2e] disabled:cursor-wait disabled:opacity-60"
-            >
-              {testingLine ? "LINE通知を送信中…" : "LINE通知テスト送信"}
-            </button>
+
+            <div className="mt-6 border-t border-[#202a35] pt-5">
+              <h4 className="mb-3 text-sm font-semibold text-[#dce4eb]">LINE通知設定</h4>
+              <div className="space-y-2">
+                <NotificationOption
+                  title="重要ニュース速報"
+                  description="重要度90以上の新着ニュースをすぐに通知"
+                  checked={settingsData?.notifications.importantNewsEnabled ?? false}
+                  disabled={settingsLoading || !settingsData || savingNotification !== null}
+                  saving={savingNotification === "importantNewsEnabled"}
+                  onChange={(enabled) =>
+                    void updateNotificationPreference("importantNewsEnabled", enabled)
+                  }
+                />
+                <NotificationOption
+                  title="毎日の確認リマインド"
+                  description="毎日8時と21時にニュースと学習メモを通知"
+                  checked={settingsData?.notifications.dailyReminderEnabled ?? false}
+                  disabled={settingsLoading || !settingsData || savingNotification !== null}
+                  saving={savingNotification === "dailyReminderEnabled"}
+                  onChange={(enabled) =>
+                    void updateNotificationPreference("dailyReminderEnabled", enabled)
+                  }
+                />
+              </div>
+              {settingsLoading && (
+                <p className="mt-3 text-sm text-[#8895a4]">設定を読み込んでいます…</p>
+              )}
+            </div>
+
+            <details className="mt-6 border-t border-[#202a35] pt-5">
+              <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-[#83909e] hover:text-[#c5ced6]">
+                詳細設定・データ管理
+              </summary>
+              <div className="mt-3 space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <StatCard
+                    label="保存中の記事"
+                    value={settingsLoading ? "…" : settingsData?.totalArticles ?? "—"}
+                    suffix={settingsLoading || !settingsData ? "" : "件"}
+                  />
+                  <StatCard
+                    label="重要アーカイブ（重要度85以上）"
+                    value={settingsLoading ? "…" : settingsData?.archiveArticles ?? "—"}
+                    suffix={settingsLoading || !settingsData ? "" : "件"}
+                  />
+                </div>
+                <p className="rounded-xl border border-[#28333f] bg-[#0d131a] p-4 text-sm leading-6 text-[#b8c3cd]">
+                  重要度85以上の記事は365日（最大200件まで）、通常記事は7日間保存します。
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <button
+                    onClick={() => void runMaintenance("cleanup")}
+                    disabled={maintenanceAction !== null}
+                    className="min-h-11 rounded-lg border border-[#684247] bg-[#331f25] px-4 py-3 text-sm font-medium text-[#ffb5b1] transition hover:bg-[#40252c] disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {maintenanceAction === "cleanup"
+                      ? "整理中…"
+                      : "期限切れの記事を整理"}
+                  </button>
+                  <button
+                    onClick={() => void runMaintenance("reprocess")}
+                    disabled={maintenanceAction !== null}
+                    className="min-h-11 rounded-lg border border-[#315c4d] bg-[#173128] px-4 py-3 text-sm font-medium text-[#9de8c5] transition hover:bg-[#1c3b2e] disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {maintenanceAction === "reprocess"
+                      ? "再処理中…"
+                      : "未翻訳・未採点の記事を再処理"}
+                  </button>
+                </div>
+              </div>
+            </details>
           </section>
         )}
       </div>
 
       {selectedArticle && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#030609]/80 p-4 backdrop-blur-sm"
+          className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[#030609]/80 p-4 backdrop-blur-sm"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setSelectedArticle(null);
           }}
@@ -911,7 +955,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
           >
             <div className="sticky top-0 flex items-center justify-between border-b border-[#202a35] bg-[#111820]/95 px-5 py-4 backdrop-blur sm:px-7">
               <span className="text-xs font-semibold uppercase tracking-[0.15em] text-[#70e1b5]">
-                Article briefing
+                ニュースの詳細
               </span>
               <button
                 onClick={() => setSelectedArticle(null)}
@@ -951,7 +995,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                   className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-[#70e1b5] px-4 text-sm font-semibold text-[#0b1712] transition hover:bg-[#8debc4]"
                 >
                   <PlusIcon />
-                  {saving ? "追加中…" : "このニュースをリマインダーに追加（翌日）"}
+                  {saving ? "追加中…" : "このニュースを学習メモに追加"}
                 </button>
                 <a
                   href={selectedArticle.sourceUrl}
@@ -1000,13 +1044,13 @@ function ReminderItem({
   onDelete: () => void;
 }) {
   return (
-    <li className="flex items-start gap-3 rounded-xl border border-[#202a35] bg-[#121922] p-3.5">
+    <li className="flex min-h-14 items-center gap-3 rounded-xl border border-[#202a35] bg-[#121922] px-4 py-3">
       <input
         type="checkbox"
         checked={reminder.isCompleted}
         onChange={onToggle}
-        aria-label={`${reminder.title}を完了にする`}
-        className="mt-1 size-4 shrink-0 accent-[#70e1b5]"
+        aria-label={`${reminder.title}を${reminder.isCompleted ? "未完了" : "完了"}にする`}
+        className="size-5 shrink-0 accent-[#70e1b5]"
       />
       <div className="min-w-0 flex-1">
         <p
@@ -1016,19 +1060,51 @@ function ReminderItem({
         >
           {reminder.title}
         </p>
-        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#8492a1]">
-          <ClockIcon />
-          {formatReminderDate(reminder.remindAt)}
-        </p>
       </div>
       <button
         onClick={onDelete}
-        className="grid size-7 shrink-0 place-items-center rounded-md text-[#718091] transition hover:bg-[#392329] hover:text-[#ffaaa8]"
+        className="grid size-10 shrink-0 place-items-center rounded-lg text-[#718091] transition hover:bg-[#392329] hover:text-[#ffaaa8]"
         aria-label={`${reminder.title}を削除`}
       >
         <TrashIcon />
       </button>
     </li>
+  );
+}
+
+function NotificationOption({
+  title,
+  description,
+  checked,
+  disabled,
+  saving,
+  onChange,
+}: {
+  title: string;
+  description: string;
+  checked: boolean;
+  disabled: boolean;
+  saving: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  return (
+    <label className="notification-option">
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-[#dce4eb]">{title}</span>
+        <span className="mt-1 block text-xs leading-5 text-[#8895a4]">
+          {saving ? "保存中…" : description}
+        </span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.currentTarget.checked)}
+        aria-label={title}
+        className="notification-toggle"
+      />
+    </label>
   );
 }
 
@@ -1046,23 +1122,6 @@ function CalendarIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="size-5">
       <rect x="3.5" y="5" width="17" height="15.5" rx="2" />
       <path d="M7.5 3.5v3M16.5 3.5v3M3.5 9.5h17" />
-    </svg>
-  );
-}
-
-function PulseIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="size-4">
-      <path d="M2 10h3l2-5 4 10 2-5h5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" className="size-4">
-      <path d="m4 10 4 4 8-8" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="10" cy="10" r="8" />
     </svg>
   );
 }
@@ -1114,15 +1173,6 @@ function RefreshIcon({ spinning }: { spinning: boolean }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-    </svg>
-  );
-}
-
-function ClockIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className="size-3.5">
-      <circle cx="8" cy="8" r="6" />
-      <path d="M8 4.5V8l2.5 1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

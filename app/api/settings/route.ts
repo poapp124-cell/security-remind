@@ -5,17 +5,24 @@ import {
   reprocessNewsArticles,
 } from "@/lib/news-maintenance";
 import { notifyPendingImportantNews } from "@/lib/news-line-notify";
+import {
+  getNotificationPreferences,
+  saveNotificationPreferences,
+} from "@/lib/notification-preferences";
 
 export async function GET() {
   try {
     const db = getDb();
-    const [stats] = await db`
-      SELECT COUNT(*)::INTEGER AS "totalArticles",
-             COUNT(*) FILTER (WHERE importance_score >= 85)::INTEGER AS "archiveArticles"
-      FROM news_articles
-    `;
+    const [[stats], notifications] = await Promise.all([
+      db`
+        SELECT COUNT(*)::INTEGER AS "totalArticles",
+               COUNT(*) FILTER (WHERE importance_score >= 85)::INTEGER AS "archiveArticles"
+        FROM news_articles
+      `,
+      getNotificationPreferences(db),
+    ]);
 
-    return Response.json(stats);
+    return Response.json({ ...stats, notifications });
   } catch (error) {
     return apiError(error);
   }
@@ -33,9 +40,32 @@ export async function POST(request: Request) {
     typeof body !== "object" ||
     body === null ||
     !("action" in body) ||
-    (body.action !== "cleanup" && body.action !== "reprocess")
+    (body.action !== "cleanup" &&
+      body.action !== "reprocess" &&
+      body.action !== "notifications")
   ) {
     return Response.json({ error: "実行するメンテナンス処理を指定してください。" }, { status: 400 });
+  }
+
+  if (body.action === "notifications") {
+    if (
+      !("importantNewsEnabled" in body) ||
+      typeof body.importantNewsEnabled !== "boolean" ||
+      !("dailyReminderEnabled" in body) ||
+      typeof body.dailyReminderEnabled !== "boolean"
+    ) {
+      return Response.json({ error: "通知設定の値を確認してください。" }, { status: 400 });
+    }
+
+    try {
+      const notifications = await saveNotificationPreferences(getDb(), {
+        importantNewsEnabled: body.importantNewsEnabled,
+        dailyReminderEnabled: body.dailyReminderEnabled,
+      });
+      return Response.json({ notifications });
+    } catch (error) {
+      return apiError(error);
+    }
   }
 
   try {

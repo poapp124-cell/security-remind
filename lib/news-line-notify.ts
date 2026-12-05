@@ -3,6 +3,7 @@ import {
   isLineNotifyConfigured,
   sendLinePushMessage,
 } from "@/lib/line-notify";
+import { getNotificationPreferences } from "@/lib/notification-preferences";
 
 type Database = ReturnType<typeof getDb>;
 
@@ -90,6 +91,19 @@ function errorText(error: unknown) {
 
 export async function notifyPendingImportantNews(db: Database) {
   const errors: LineNotificationError[] = [];
+  try {
+    const preferences = await getNotificationPreferences(db);
+    if (!preferences.importantNewsEnabled) return { notified: 0, errors };
+  } catch (error) {
+    return {
+      notified: 0,
+      errors: [{
+        source: "LINE",
+        message: `重要速報の通知設定を読み込めませんでした: ${errorText(error)}`,
+      }],
+    };
+  }
+
   if (!isLineNotifyConfigured()) {
     try {
       const [pending] = await db`

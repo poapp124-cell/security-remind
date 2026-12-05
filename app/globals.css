@@ -1,14 +1,15 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
-  --background: #090d12;
-  --surface: #10161e;
-  --surface-raised: #141c25;
-  --border: #202a35;
-  --muted: #8895a4;
-  --foreground: #e8edf2;
-  --accent: #70e1b5;
+  color-scheme: light;
+  --background: #f3f6fa;
+  --surface: #ffffff;
+  --surface-raised: #f7f9fc;
+  --border: #e1e8f0;
+  --muted: #748399;
+  --foreground: #243247;
+  --accent: #6d91b8;
+  --accent-strong: #426d9b;
 }
 
 @theme inline {
@@ -26,10 +27,12 @@ body {
   min-height: 100vh;
   margin: 0;
   background:
-    radial-gradient(ellipse at 15% 0%, rgb(32 80 72 / 12%), transparent 34rem),
+    radial-gradient(ellipse at 50% -16rem, #dce8f5 0, transparent 40rem),
     var(--background);
   color: var(--foreground);
-  font-family: Arial, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+  font-family:
+    Arial, "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 button,
@@ -42,6 +45,302 @@ button {
   cursor: pointer;
 }
 
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 3px solid #8cb2dc;
+  outline-offset: 2px;
+}
+
 ::selection {
-  background: rgb(112 225 181 / 25%);
+  background: #d3e4f6;
+}
+
+.app-shell {
+  max-width: 1080px;
+  padding-top: clamp(1.25rem, 4vw, 2.75rem);
+}
+
+.app-shell [class*="bg-[#"]:not(.dialog-backdrop) {
+  background-color: var(--surface) !important;
+}
+
+.app-shell [class*="border-[#"] {
+  border-color: var(--border) !important;
+}
+
+.app-shell [class*="text-[#"] {
+  color: #53647a !important;
+}
+
+.app-shell h1,
+.app-shell h2,
+.app-shell h3,
+.app-shell h4 {
+  color: #243247 !important;
+}
+
+.app-shell [class*="text-[#70e1b5"],
+.app-shell [class*="text-[#9de8c5"],
+.app-shell [class*="text-[#8de8c1"],
+.app-shell [class*="text-[#91daba"] {
+  color: var(--accent-strong) !important;
+}
+
+.app-shell [class*="text-[#ffaaa8"],
+.app-shell [class*="text-[#ffb5b1"] {
+  color: #a64b56 !important;
+}
+
+.app-shell [class*="text-[#f0cf83"] {
+  color: #876824 !important;
+}
+
+.app-shell [class*="bg-[#70e1b5"],
+.app-shell [class*="bg-[#173128"],
+.app-shell [class*="bg-[#203c35"],
+.app-shell [class*="bg-[#1a2928"],
+.app-shell [class*="bg-[#13271f"],
+.app-shell [class*="bg-[#25313b"] {
+  background-color: #eaf2fb !important;
+}
+
+.app-shell [class*="bg-[#331f25"],
+.app-shell [class*="bg-[#281b21"],
+.app-shell [class*="bg-[#392329"] {
+  background-color: #fbf0f1 !important;
+}
+
+.app-shell [class*="bg-[#302a1c"] {
+  background-color: #f8f3e7 !important;
+}
+
+.app-shell [class*="border-[#315c4d"],
+.app-shell [class*="border-[#396151"],
+.app-shell [class*="border-[#315447"],
+.app-shell [class*="border-[#4a8d70"] {
+  border-color: #cbdced !important;
+}
+
+.app-shell [class*="border-[#684247"],
+.app-shell [class*="border-[#633b42"] {
+  border-color: #edd6d8 !important;
+}
+
+.app-shell > header {
+  align-items: center;
+  border-color: var(--border) !important;
+  padding-bottom: 1.5rem;
+}
+
+.app-shell > header h1 {
+  font-size: clamp(1.6rem, 5vw, 2rem);
+  letter-spacing: -0.035em;
+}
+
+.app-shell > nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-inline: -0.75rem;
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid rgb(225 232 240 / 80%);
+  background: rgb(243 246 250 / 90%);
+  backdrop-filter: blur(14px);
+}
+
+.app-shell > nav a {
+  min-height: 2.9rem;
+  border-radius: 0.9rem;
+  font-size: 0.92rem;
+}
+
+.app-shell > nav a[aria-current="page"] {
+  border-color: #cbdced !important;
+  background: #e7f0fa !important;
+  color: #345d87 !important;
+}
+
+.app-shell > div > section,
+.app-shell > div > aside {
+  border-radius: 1.2rem;
+  border-color: var(--border) !important;
+  background: rgb(255 255 255 / 94%) !important;
+  box-shadow: 0 12px 40px rgb(52 76 103 / 5%);
+}
+
+.app-shell button.group {
+  min-height: 9rem;
+  border-radius: 1rem;
+  border-color: #e7edf4 !important;
+  background: #fff !important;
+  padding: 1.1rem;
+  box-shadow: 0 3px 12px rgb(52 76 103 / 3%);
+}
+
+.app-shell button.group:hover {
+  border-color: #cbdced !important;
+  background: #fbfdff !important;
+  box-shadow: 0 8px 20px rgb(52 76 103 / 7%);
+}
+
+.app-shell [class*="text-[10px]"],
+.app-shell [class*="text-[11px]"] {
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.app-shell input:not([type="checkbox"]),
+.app-shell textarea {
+  border-color: #d7e1eb !important;
+  background: #fff !important;
+  color: #243247 !important;
+}
+
+.app-shell input::placeholder,
+.app-shell textarea::placeholder {
+  color: #8997a9 !important;
+  opacity: 1;
+}
+
+.app-shell input[type="checkbox"]:not(.notification-toggle) {
+  width: 1.2rem;
+  height: 1.2rem;
+  accent-color: var(--accent-strong);
+}
+
+.notification-option {
+  display: flex;
+  min-height: 4.5rem;
+  align-items: center;
+  gap: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  background: #fff;
+  padding: 0.9rem 1rem;
+  cursor: pointer;
+}
+
+.notification-toggle {
+  position: relative;
+  width: 2.8rem;
+  height: 1.6rem;
+  flex: 0 0 auto;
+  appearance: none;
+  border: 1px solid #c8d3df;
+  border-radius: 999px;
+  background: #e5eaf0;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.notification-toggle::after {
+  position: absolute;
+  top: 0.15rem;
+  left: 0.15rem;
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(28 43 61 / 20%);
+  content: "";
+  transition: transform 160ms ease;
+}
+
+.notification-toggle:checked {
+  border-color: #638bb5;
+  background: #638bb5;
+}
+
+.notification-toggle:checked::after {
+  transform: translateX(1.2rem);
+}
+
+.notification-toggle:focus-visible {
+  outline: 3px solid #8cb2dc;
+  outline-offset: 3px;
+}
+
+.notification-toggle:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.app-shell [role="alert"] {
+  border-color: #edd6d8 !important;
+  background: #fbf0f1 !important;
+  color: #8d3f4a !important;
+}
+
+.app-shell [role="status"] {
+  border-color: #d3e2f1 !important;
+  background: #edf4fb !important;
+  color: #3c648e !important;
+}
+
+.app-shell .dialog-backdrop {
+  background: rgb(27 39 55 / 55%) !important;
+}
+
+.app-shell [role="dialog"] {
+  border-color: #dce5ef !important;
+  background: #fff !important;
+  box-shadow: 0 24px 80px rgb(22 37 56 / 24%);
+}
+
+.app-shell [role="dialog"] > div:first-child {
+  background: rgb(255 255 255 / 96%) !important;
+}
+
+.app-shell details > summary {
+  min-height: 2.75rem;
+}
+
+@media (max-width: 640px) {
+  .app-shell {
+    padding-right: 1rem;
+    padding-bottom: 2rem;
+    padding-left: 1rem;
+  }
+
+  .app-shell > header {
+    gap: 0.9rem;
+    padding-bottom: 1.1rem;
+  }
+
+  .app-shell > header p {
+    font-size: 0.9rem;
+  }
+
+  .app-shell > nav {
+    margin-inline: -0.5rem;
+    padding-inline: 0.5rem;
+  }
+
+  .app-shell > nav a {
+    min-height: 3rem;
+    padding-inline: 0.7rem;
+    font-size: 0.84rem;
+  }
+
+  .app-shell > div > section,
+  .app-shell > div > aside {
+    padding: 1rem;
+  }
+
+  .app-shell button.group {
+    min-height: 10rem;
+    padding: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
