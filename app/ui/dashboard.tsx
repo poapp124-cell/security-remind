@@ -48,9 +48,9 @@ type MaintenanceAction = "cleanup" | "reprocess";
 type NotificationKey = "importantNewsEnabled" | "dailyReminderEnabled";
 
 const REGION_TABS = [
-  { value: "JP", label: "日本のセキュリティ" },
-  { value: "GLOBAL", label: "海外のセキュリティ" },
-  { value: "DOMESTIC", label: "国内の重要ニュース" },
+  { value: "JP", label: "日本セキュリティ / JP" },
+  { value: "GLOBAL", label: "海外セキュリティ / GLOBAL" },
+  { value: "DOMESTIC", label: "国内重要ニュース / DOMESTIC" },
 ] as const;
 
 const NAV_ITEMS: { href: string; view: DashboardView; label: string }[] = [
@@ -77,21 +77,34 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return result;
 }
 
-function formatDate(value: string | null) {
+function formatNewsTime(value: string | null) {
   if (!value) return "日付未設定";
 
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return "日付不明";
+  const elapsedMinutes = Math.floor((Date.now() - timestamp) / 60_000);
+  if (elapsedMinutes >= 0 && elapsedMinutes < 60) {
+    return elapsedMinutes < 1 ? "1分以内" : `${elapsedMinutes}分前`;
+  }
+  if (elapsedMinutes >= 0 && elapsedMinutes < 24 * 60) {
+    return `${Math.max(1, Math.floor(elapsedMinutes / 60))}時間前`;
+  }
+  if (elapsedMinutes >= 0 && elapsedMinutes < 7 * 24 * 60) {
+    return `${Math.floor(elapsedMinutes / (24 * 60))}日前`;
+  }
+
   return new Intl.DateTimeFormat("ja-JP", {
-    month: "short",
+    month: "numeric",
     day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
+    timeZone: "Asia/Tokyo",
+  }).format(timestamp);
 }
 
 export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   const [articles, setArticles] = useState<NewsArticle[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [today, setToday] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
   const [region, setRegion] = useState<NewsArticle["region"]>("JP");
   const [archiveRegion, setArchiveRegion] = useState<ArchiveRegion>("ALL");
   const [archiveSearch, setArchiveSearch] = useState("");
@@ -184,20 +197,33 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setToday(
-        new Intl.DateTimeFormat("ja-JP", {
-          year: "numeric",
-          month: "long",
-          day: "numeric",
-          weekday: "long",
-          timeZone: "Asia/Tokyo",
-        }).format(new Date()),
-      );
+      const currentDate = new Date();
+      const dateLabel = new Intl.DateTimeFormat("ja-JP", {
+        month: "numeric",
+        day: "numeric",
+        timeZone: "Asia/Tokyo",
+      }).format(currentDate);
+      const weekdayLabel = new Intl.DateTimeFormat("ja-JP", {
+        weekday: "short",
+        timeZone: "Asia/Tokyo",
+      }).format(currentDate);
+      setToday(`${dateLabel}(${weekdayLabel})`);
       void loadData();
     }, 0);
 
     return () => window.clearTimeout(timer);
   }, [loadData]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (view !== "settings") return;
@@ -449,53 +475,87 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
 
   return (
     <main className="app-shell mx-auto min-h-screen w-full max-w-[1440px] px-4 pb-12 pt-6 sm:px-7 lg:px-10">
-      <header className="mb-6 flex flex-col gap-5 border-b border-[#202a35] pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[#f1f5f8] sm:text-[30px]">
-            Securityニュース
-          </h1>
-          <p className="mt-2 text-sm text-[#8895a4]">
-            今日の脅威を知り、小さな学びを積み重ねる。
-          </p>
-        </div>
-        <div className="flex items-center gap-3 self-start rounded-xl border border-[#202a35] bg-[#10161e] px-4 py-3 sm:self-auto">
-          <span className="grid size-9 place-items-center rounded-lg bg-[#1a2928] text-[#70e1b5]">
-            <CalendarIcon />
-          </span>
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#718092]">
-              今日の日付
-            </p>
-            <p className="mt-0.5 text-sm font-medium text-[#dce4eb]">{today}</p>
-          </div>
-        </div>
+      <header className="app-header">
+        <button
+          type="button"
+          className="menu-trigger"
+          aria-label="メニューを開く"
+          aria-expanded={menuOpen}
+          aria-controls="app-navigation-drawer"
+          onClick={() => setMenuOpen(true)}
+        >
+          <MenuIcon />
+        </button>
+        <h1>Securityニュース</h1>
+        <time className="header-date">{today}</time>
       </header>
 
-      <nav
-        aria-label="メインナビゲーション"
-        className="mb-7 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap"
-      >
-        {NAV_ITEMS.map((item) => (
-          <Link
-            key={item.view}
-            href={item.href}
-            aria-current={view === item.view ? "page" : undefined}
-            className={`flex min-h-11 items-center justify-center rounded-xl border px-4 py-2.5 text-sm font-semibold transition sm:min-w-36 ${
-              view === item.view
-                ? "border-[#396151] bg-[#173128] text-[#9de8c5]"
-                : "border-[#202a35] bg-[#10161e] text-[#9aa6b3] hover:border-[#394754] hover:text-[#e8edf2]"
-            }`}
+      {menuOpen && (
+        <div
+          className="drawer-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setMenuOpen(false);
+          }}
+        >
+          <aside
+            id="app-navigation-drawer"
+            className="app-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="メニュー"
           >
-            {item.label}
-          </Link>
-        ))}
-      </nav>
+            <div className="drawer-heading">
+              <span>メニュー</span>
+              <button
+                type="button"
+                className="drawer-close"
+                aria-label="メニューを閉じる"
+                onClick={() => setMenuOpen(false)}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <nav aria-label="画面メニュー">
+              {NAV_ITEMS.map((item) => (
+                <Link
+                  key={item.view}
+                  href={item.href}
+                  aria-current={view === item.view ? "page" : undefined}
+                  className="drawer-link"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          </aside>
+        </div>
+      )}
 
-      <div className="mb-5">
-        <h2 className="text-xl font-semibold text-[#edf2f6]">
-          {NAV_ITEMS.find((item) => item.view === view)?.label}
-        </h2>
-      </div>
+      {view === "news" && (
+        <nav className="category-tabs" aria-label="ニュースカテゴリ">
+          {REGION_TABS.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setRegion(value)}
+              className="category-tab"
+              aria-pressed={region === value}
+            >
+              <span>{label}</span>
+              <span className="category-count">
+                {articles.filter((item) => item.region === value).length}
+              </span>
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {view !== "news" && (
+        <div className="view-heading">
+          <h2>{NAV_ITEMS.find((item) => item.view === view)?.label}</h2>
+        </div>
+      )}
 
       {error && (
         <div
@@ -524,95 +584,53 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
 
       <div className="space-y-6">
         {(view === "news" || view === "archive") && (
-        <section className="min-w-0 rounded-2xl border border-[#202a35] bg-[#10161e]/90 p-4 sm:p-6">
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold text-[#edf2f6]">
-                {view === "archive" ? "重要アーカイブ" : "セキュリティニュース"}
-              </h2>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs text-[#778596]">
-                {visibleArticles.length} 件
-              </span>
-              {view === "news" && (
-                <button
-                  onClick={() => void fetchLatestNews()}
-                  disabled={fetchingNews}
-                  className="flex h-10 items-center justify-center gap-2 rounded-lg border border-[#315c4d] bg-[#173128] px-3 text-xs font-semibold text-[#9de8c5] transition hover:border-[#4a8d70] hover:bg-[#1c3b2e] disabled:cursor-wait disabled:opacity-60"
-                >
-                  <RefreshIcon spinning={fetchingNews} />
-                  {fetchingNews ? "取得中…" : "最新ニュースを取得"}
-                </button>
-              )}
-            </div>
+          <section className="content-panel min-w-0">
+          <div className="feed-toolbar">
+            <span>{visibleArticles.length} 件</span>
+            {view === "news" && (
+              <button
+                onClick={() => void fetchLatestNews()}
+                disabled={fetchingNews}
+                aria-label={fetchingNews ? "ニュースを取得中" : "最新ニュースを取得"}
+                className="refresh-button"
+              >
+                <RefreshIcon spinning={fetchingNews} />
+                <span>{fetchingNews ? "取得中…" : "更新"}</span>
+              </button>
+            )}
           </div>
 
           {view === "news" ? (
-            <div className="mb-5 space-y-3">
-              <div className="grid gap-2 sm:grid-cols-3">
-                {REGION_TABS.map(({ value, label }) => (
-                  <button
-                    key={value}
-                    onClick={() => setRegion(value)}
-                    className={`min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
-                      region === value
-                        ? "border-[#396151] bg-[#203c35] text-[#8de8c1] shadow-sm"
-                        : "border-[#27323e] bg-[#0b1016] text-[#8491a0] hover:text-[#e8edf2]"
-                    }`}
-                    aria-pressed={region === value}
-                  >
-                    {label}
-                    <span className="ml-2 opacity-70">
-                      {articles.filter((item) => item.region === value).length}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div
-                  className="flex rounded-lg border border-[#27323e] bg-[#0b1016] p-1"
-                  aria-label="ニュースの並び順"
-                >
-                  <button
-                    onClick={() => setSortMode("importance")}
-                    aria-pressed={sortMode === "importance"}
-                    className={`min-h-9 rounded-md px-3 py-2 text-xs font-medium transition ${
-                      sortMode === "importance"
-                        ? "bg-[#25313b] text-[#e2e9ef]"
-                        : "text-[#8491a0] hover:text-[#e8edf2]"
-                    }`}
-                  >
-                    重要度順
-                  </button>
-                  <button
-                    onClick={() => setSortMode("newest")}
-                    aria-pressed={sortMode === "newest"}
-                    className={`min-h-9 rounded-md px-3 py-2 text-xs font-medium transition ${
-                      sortMode === "newest"
-                        ? "bg-[#25313b] text-[#e2e9ef]"
-                        : "text-[#8491a0] hover:text-[#e8edf2]"
-                    }`}
-                  >
-                    新着順
-                  </button>
-                </div>
+            <div className="feed-controls">
+              <div
+                className="segmented-control"
+                role="group"
+                aria-label="ニュースの並び順"
+              >
                 <button
-                  onClick={() => setUnreadOnly((current) => !current)}
-                  aria-pressed={unreadOnly}
-                  className={`min-h-10 rounded-lg border px-4 py-2 text-xs font-semibold transition ${
-                    unreadOnly
-                      ? "border-[#396151] bg-[#173128] text-[#9de8c5]"
-                      : "border-[#27323e] bg-[#0b1016] text-[#9aa6b3] hover:text-white"
-                  }`}
+                  onClick={() => setSortMode("importance")}
+                  aria-pressed={sortMode === "importance"}
                 >
-                  未読のみ
+                  重要度順
+                </button>
+                <button
+                  onClick={() => setSortMode("newest")}
+                  aria-pressed={sortMode === "newest"}
+                >
+                  新着順
                 </button>
               </div>
+              <button
+                onClick={() => setUnreadOnly((current) => !current)}
+                aria-pressed={unreadOnly}
+                className="unread-filter"
+              >
+                未読のみ
+              </button>
             </div>
           ) : (
-            <div className="mb-5 space-y-3">
-              <div className="grid gap-2 sm:grid-cols-4">
+            <div className="archive-filters">
+              <div className="archive-categories">
                 {(["ALL", "JP", "GLOBAL", "DOMESTIC"] as const).map((value) => {
                   const label =
                     value === "ALL"
@@ -630,49 +648,36 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                       key={value}
                       onClick={() => setArchiveRegion(value)}
                       aria-pressed={archiveRegion === value}
-                      className={`min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
-                        archiveRegion === value
-                          ? "border-[#684247] bg-[#331f25] text-[#ffaaa8]"
-                          : "border-[#27323e] bg-[#0b1016] text-[#8491a0] hover:text-[#e8edf2]"
-                      }`}
+                      className="archive-category"
                     >
-                      {label} <span className="ml-1 opacity-70">{count}</span>
+                      {label} <span>{count}</span>
                     </button>
                   );
                 })}
               </div>
-              <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="archive-search-row">
                 <input
                   type="search"
                   value={archiveSearch}
                   onChange={(event) => setArchiveSearch(event.target.value)}
                   placeholder="キーワードで検索"
                   aria-label="重要アーカイブを検索"
-                  className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#27323e] bg-[#0b1016] px-3 text-sm text-[#e8edf2] outline-none placeholder:text-[#657282] focus:border-[#4a8d70]"
+                  className="archive-search"
                 />
                 <div
-                  className="flex shrink-0 rounded-lg border border-[#27323e] bg-[#0b1016] p-1"
+                  className="segmented-control"
+                  role="group"
                   aria-label="アーカイブの並び順"
                 >
                   <button
                     onClick={() => setSortMode("importance")}
                     aria-pressed={sortMode === "importance"}
-                    className={`min-h-9 rounded-md px-3 py-2 text-xs font-medium transition ${
-                      sortMode === "importance"
-                        ? "bg-[#25313b] text-[#e2e9ef]"
-                        : "text-[#8491a0] hover:text-[#e8edf2]"
-                    }`}
                   >
                     重要度順
                   </button>
                   <button
                     onClick={() => setSortMode("newest")}
                     aria-pressed={sortMode === "newest"}
-                    className={`min-h-9 rounded-md px-3 py-2 text-xs font-medium transition ${
-                      sortMode === "newest"
-                        ? "bg-[#25313b] text-[#e2e9ef]"
-                        : "text-[#8491a0] hover:text-[#e8edf2]"
-                    }`}
                   >
                     新着順
                   </button>
@@ -686,56 +691,29 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               ニュースを読み込み中…
             </div>
           ) : visibleArticles.length ? (
-            <div className="space-y-3">
+            <div className="feed-list">
               {visibleArticles.map((article) => (
-                <button
+                <article
                   key={article.id}
-                  onClick={() => void markAsRead(article)}
-                  className="group w-full rounded-xl border border-[#202a35] bg-[#121922] p-4 text-left transition hover:border-[#396151] hover:bg-[#151f28] sm:p-5"
+                  className="feed-item"
                 >
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#8794a2]">
-                      <span className="rounded border border-[#2b3945] bg-[#17212b] px-2 py-1 font-medium text-[#c2cbd4]">
-                        {article.sourceName || "出典未設定"}
-                      </span>
-                      <span>{formatDate(article.publishedAt)}</span>
-                    </div>
-                    {article.isRead ? (
-                      <span className="rounded-full border border-[#2b3945] px-2.5 py-1 text-[10px] font-medium text-[#82909f]">
-                        既読
-                      </span>
-                    ) : (
-                      <span className="rounded-full border border-[#315c4d] bg-[#173128] px-2.5 py-1 text-[10px] font-semibold text-[#8de8c1]">
-                        未読
-                      </span>
-                    )}
-                  </div>
-                  <h3 className="text-[15px] font-semibold leading-6 text-[#e4ebf1] transition group-hover:text-[#9de8c5]">
-                    {article.title}
-                  </h3>
-                  <p className="mt-2 line-clamp-3 whitespace-pre-line text-[13px] leading-[1.75] text-[#9aa6b3]">
-                    {article.summary || "要約はまだありません。"}
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <span
-                      className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
-                        (article.importanceScore ?? 50) >= 80
-                          ? "border-[#684247] bg-[#331f25] text-[#ffaaa8]"
-                          : (article.importanceScore ?? 50) >= 60
-                            ? "border-[#665533] bg-[#302a1c] text-[#f0cf83]"
-                            : "border-[#315447] bg-[#172a24] text-[#91daba]"
-                      }`}
-                    >
-                      重要度 {article.importanceScore ?? 50}
+                  <button
+                    type="button"
+                    onClick={() => void markAsRead(article)}
+                    className="feed-link"
+                  >
+                    <span className="feed-title">{article.title}</span>
+                    <span className="feed-meta">
+                      <span>{article.sourceName || "出典未設定"}</span>
+                      <span>{formatNewsTime(article.publishedAt)}</span>
+                      {(article.importanceScore ?? 0) >= 85 && (
+                        <span className="score-chip">
+                          重要度 {article.importanceScore}
+                        </span>
+                      )}
                     </span>
-                    <span className="text-[11px] leading-5 text-[#8492a1]">
-                      {article.importanceReason || "AI未判定"}
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-center gap-1 text-[11px] font-medium text-[#70e1b5] opacity-80 group-hover:opacity-100">
-                    詳細を読む <ArrowIcon />
-                  </div>
-                </button>
+                  </button>
+                </article>
               ))}
             </div>
           ) : (
@@ -758,17 +736,16 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
         )}
 
         {view === "reminders" && (
-        <aside className="rounded-2xl border border-[#202a35] bg-[#10161e]/90 p-4 sm:p-6">
-          <div className="mb-5">
+        <aside className="content-panel">
+          <div className="memo-header">
             <div className="flex items-end justify-between gap-3">
-              <h2 className="text-lg font-semibold text-[#edf2f6]">学習メモ</h2>
               <span className="text-sm text-[#778596]">未完了 {openReminders.length} 件</span>
             </div>
           </div>
 
           <form
             onSubmit={addReminder}
-            className="mb-6 flex flex-col gap-3 rounded-xl border border-[#28333f] bg-[#0d131a] p-4 sm:flex-row"
+            className="memo-form"
           >
             <label
               htmlFor="reminder-title"
@@ -783,23 +760,20 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               required
               maxLength={300}
               placeholder="例: パスワード管理の基本を復習する"
-              className="h-12 w-full min-w-0 flex-1 rounded-lg border border-[#28333f] bg-[#111922] px-4 text-base text-[#e8edf2] outline-none placeholder:text-[#657282] focus:border-[#4a8d70]"
+              className="memo-input"
             />
             <button
               type="submit"
               disabled={saving}
-              className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#70e1b5] px-5 text-sm font-semibold text-[#0b1712] transition hover:bg-[#8debc4] disabled:cursor-wait disabled:opacity-60"
+              className="memo-add"
             >
               <PlusIcon />
               {saving ? "追加中…" : "メモを追加"}
             </button>
           </form>
 
-          <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[#96a3b1]">メモ一覧</h3>
-          </div>
           {openReminders.length ? (
-            <ul className="space-y-2.5">
+            <ul className="memo-list">
               {openReminders.map((reminder) => (
                 <ReminderItem
                   key={reminder.id}
@@ -811,7 +785,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
             </ul>
           ) : (
             <EmptyState
-            title="学習メモはまだありません"
+              title="学習メモはまだありません"
               description="思いついた学びをメモしておきましょう。"
             />
           )}
@@ -821,7 +795,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               <summary className="cursor-pointer text-xs font-medium text-[#83909e] hover:text-[#c5ced6]">
                 完了済み ({completedReminders.length})
               </summary>
-              <ul className="mt-3 space-y-2">
+              <ul className="memo-list">
                 {completedReminders.map((reminder) => (
                   <ReminderItem
                     key={reminder.id}
@@ -837,7 +811,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
         )}
 
         {view === "settings" && (
-          <section className="rounded-2xl border border-[#202a35] bg-[#10161e]/90 p-4 sm:p-6">
+          <section className="content-panel settings-panel">
             <div className="mb-6">
               <h3 className="text-lg font-semibold text-[#edf2f6]">通知と更新</h3>
               <p className="mt-1 text-sm text-[#8895a4]">
@@ -911,7 +885,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                     suffix={settingsLoading || !settingsData ? "" : "件"}
                   />
                 </div>
-                <p className="rounded-xl border border-[#28333f] bg-[#0d131a] p-4 text-sm leading-6 text-[#b8c3cd]">
+                <p className="retention-note">
                   重要度85以上の記事は365日（最大200件まで）、通常記事は7日間保存します。
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -970,7 +944,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                 <span className="rounded border border-[#2b3945] bg-[#17212b] px-2 py-1 text-[#c2cbd4]">
                   {selectedArticle.sourceName || "出典未設定"}
                 </span>
-                <span>{formatDate(selectedArticle.publishedAt)}</span>
+                <span>{formatNewsTime(selectedArticle.publishedAt)}</span>
               </div>
               <h2
                 id="article-title"
@@ -987,6 +961,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               <h3 className="mb-3 text-sm font-semibold text-[#dce4eb]">詳しい解説</h3>
               <p className="whitespace-pre-line text-sm leading-7 text-[#9ba8b5]">
                 {selectedArticle.detailContent || "詳しい解説はまだ登録されていません。"}
+              </p>
+              <p className="mt-5 text-sm leading-6 text-[#68798e]">
+                重要度 {selectedArticle.importanceScore ?? 50}
+                {selectedArticle.importanceReason
+                  ? ` · ${selectedArticle.importanceReason}`
+                  : ""}
               </p>
               <div className="mt-7 flex flex-col gap-3 border-t border-[#202a35] pt-5 sm:flex-row">
                 <button
@@ -1044,7 +1024,7 @@ function ReminderItem({
   onDelete: () => void;
 }) {
   return (
-    <li className="flex min-h-14 items-center gap-3 rounded-xl border border-[#202a35] bg-[#121922] px-4 py-3">
+    <li className="memo-item">
       <input
         type="checkbox"
         checked={reminder.isCompleted}
@@ -1110,26 +1090,17 @@ function NotificationOption({
 
 function EmptyState({ title, description }: { title: string; description: string }) {
   return (
-    <div className="rounded-xl border border-dashed border-[#293541] px-4 py-8 text-center">
+    <div className="empty-state">
       <p className="text-sm font-medium text-[#b7c1ca]">{title}</p>
       <p className="mx-auto mt-1.5 max-w-xs text-xs leading-5 text-[#788695]">{description}</p>
     </div>
   );
 }
 
-function CalendarIcon() {
+function MenuIcon() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="size-5">
-      <rect x="3.5" y="5" width="17" height="15.5" rx="2" />
-      <path d="M7.5 3.5v3M16.5 3.5v3M3.5 9.5h17" />
-    </svg>
-  );
-}
-
-function ArrowIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="size-3.5">
-      <path d="M3 8h9m-4-4 4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="size-5">
+      <path d="M4 6h16M4 12h16M4 18h16" strokeLinecap="round" />
     </svg>
   );
 }
