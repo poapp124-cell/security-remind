@@ -28,9 +28,10 @@ type GeminiResult = {
   errors: { source: string; message: string }[];
 };
 
-const MODEL = "gemini-3.8-flash";
-const MAX_BATCH_ARTICLES = 20;
-const MAX_BATCH_CHARACTERS = 24_000;
+const MODELS = ["gemini-3.8-flash", "gemini-3.6-flash"] as const;
+const MAX_BATCH_ARTICLES = 10;
+const MAX_BATCH_CHARACTERS = 12_000;
+const REQUEST_TIMEOUT_MS = 35_000;
 
 const RESPONSE_SCHEMA = {
   type: "OBJECT",
@@ -65,6 +66,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+class GeminiApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GeminiApiError";
+  }
+}
+
+function isRetryableError(error: unknown) {
+  return (
+    (error instanceof GeminiApiError && error.status === 503) ||
+    (error instanceof Error &&
+      (error.name === "TimeoutError" || /aborted due to timeout/i.test(error.message)))
+  );
+}
+
 function createBatches(articles: NewsEnrichmentInput[]) {
   const batches: NewsEnrichmentInput[][] = [];
   let batch: NewsEnrichmentInput[] = [];
@@ -88,6 +107,58 @@ function createBatches(articles: NewsEnrichmentInput[]) {
 
   if (batch.length > 0) batches.push(batch);
   return batches;
+}
+
+async function requestModelResponse(
+  prompt: string,
+  apiKey: string,
+  model: (typeof MODELS)[number],
+): Promise<GeminiResponse> {
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: RESPONSE_SCHEMA,
+          maxOutputTokens: 16_384,
+        },
+      }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    },
+  );
+
+  if (!response.ok) {
+    const details = (await response.text()).slice(0, 200);
+    throw new GeminiApiError(
+      response.status,
+      `Gemini API（${model}）がHTTP ${response.status}を返しました。${details ? ` ${details}` : ""}`,
+    );
+  }
+
+  return (await response.json()) as GeminiResponse;
+}
+
+async function requestWithFallback(
+  prompt: string,
+  apiKey: string,
+  modelIndex = 0,
+): Promise<GeminiResponse> {
+  try {
+    return await requestModelResponse(prompt, apiKey, MODELS[modelIndex]);
+  } catch (error) {
+    if (!isRetryableError(error) || modelIndex === MODELS.length - 1) {
+      throw error;
+    }
+
+    return requestWithFallback(prompt, apiKey, modelIndex + 1);
+  }
 }
 
 function extractResults(value: unknown, articles: NewsEnrichmentInput[]) {
@@ -167,34 +238,7 @@ async function analyzeBatch(
     JSON.stringify(articleData),
   ].join("\n");
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: RESPONSE_SCHEMA,
-          maxOutputTokens: 32_768,
-        },
-      }),
-      signal: AbortSignal.timeout(25_000),
-    },
-  );
-
-  if (!response.ok) {
-    const details = (await response.text()).slice(0, 200);
-    throw new Error(
-      `Gemini API（${MODEL}）がHTTP ${response.status}を返しました。${details ? ` ${details}` : ""}`,
-    );
-  }
-
-  const body = (await response.json()) as GeminiResponse;
+  const body = await requestWithFallback(prompt, apiKey);
   const responseText = body.candidates?.[0]?.content?.parts
     ?.map((part) => part.text ?? "")
     .join("");
