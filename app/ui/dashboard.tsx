@@ -430,7 +430,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
             Personal security briefing
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-[#f1f5f8] sm:text-[30px]">
-            Security Morning Brief
+            Securityニュース
           </h1>
           <p className="mt-2 text-sm text-[#8895a4]">
             今日の脅威を知り、小さな学びを積み重ねる。

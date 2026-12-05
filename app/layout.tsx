@@ -13,8 +13,14 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Security Morning Brief",
+  title: "Securityニュース",
   description: "セキュリティニュースと学習リマインダー",
+  icons: {
+    icon: "/security-icon.png",
+    shortcut: "/security-icon.png",
+    apple: "/security-icon.png",
+  },
+  manifest: "/manifest.json",
 };
 
 export default function RootLayout({

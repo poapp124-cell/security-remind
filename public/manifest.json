@@ -1,0 +1,16 @@
+{
+  "name": "Securityニュース",
+  "short_name": "Securityニュース",
+  "description": "セキュリティニュースと学習リマインダー",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d12",
+  "theme_color": "#090d12",
+  "icons": [
+    {
+      "src": "/security-icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
