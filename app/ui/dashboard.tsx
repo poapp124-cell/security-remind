@@ -146,7 +146,8 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
       .sort((left, right) => {
         if (sortMode === "importance") {
           const importanceDifference =
-            (right.importanceScore ?? 50) - (left.importanceScore ?? 50);
+            (right.importanceReason?.trim() ? right.importanceScore ?? 0 : 0) -
+            (left.importanceReason?.trim() ? left.importanceScore ?? 0 : 0);
           if (importanceDifference !== 0) return importanceDifference;
         }
 
@@ -706,9 +707,19 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                     <span className="feed-meta">
                       <span>{article.sourceName || "出典未設定"}</span>
                       <span>{formatNewsTime(article.publishedAt)}</span>
-                      {(article.importanceScore ?? 0) >= 85 && (
+                      {article.importanceReason?.trim() &&
+                      article.importanceScore !== null &&
+                      article.importanceScore >= 85 ? (
                         <span className="score-chip">
                           重要度 {article.importanceScore}
+                        </span>
+                      ) : (
+                        <span className="score-value">
+                          重要度{" "}
+                          {article.importanceReason?.trim() &&
+                          article.importanceScore !== null
+                            ? article.importanceScore
+                            : "未採点"}
                         </span>
                       )}
                     </span>
@@ -963,10 +974,10 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                 {selectedArticle.detailContent || "詳しい解説はまだ登録されていません。"}
               </p>
               <p className="mt-5 text-sm leading-6 text-[#68798e]">
-                重要度 {selectedArticle.importanceScore ?? 50}
-                {selectedArticle.importanceReason
-                  ? ` · ${selectedArticle.importanceReason}`
-                  : ""}
+                {selectedArticle.importanceReason?.trim() &&
+                selectedArticle.importanceScore !== null
+                  ? `重要度 ${selectedArticle.importanceScore} · ${selectedArticle.importanceReason}`
+                  : "重要度: 未採点"}
               </p>
               <div className="mt-7 flex flex-col gap-3 border-t border-[#202a35] pt-5 sm:flex-row">
                 <button

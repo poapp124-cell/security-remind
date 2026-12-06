@@ -219,10 +219,19 @@ summary:focus-visible {
 
 .category-tabs {
   display: flex;
+  height: 3.2rem;
+  min-height: 3.2rem;
+  flex-wrap: nowrap;
   overflow-x: auto;
+  overflow-y: hidden;
+  align-items: stretch;
   margin-inline: -0.25rem;
   border-bottom: 1px solid var(--border);
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
   scrollbar-width: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
 }
 
 .category-tabs::-webkit-scrollbar,
@@ -241,6 +250,7 @@ summary:focus-visible {
   background: transparent;
   padding: 0 0.85rem;
   color: #68798e;
+  scroll-snap-align: start;
   font-size: 0.85rem;
   white-space: nowrap;
 }
@@ -419,15 +429,28 @@ summary:focus-visible {
   font-size: 0.68rem;
 }
 
+.score-value {
+  color: inherit;
+  font-size: inherit;
+}
+
 .archive-filters {
   border-bottom: 1px solid var(--border);
 }
 
 .archive-categories {
   display: flex;
+  height: 2.9rem;
+  min-height: 2.9rem;
+  flex-wrap: nowrap;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   border-bottom: 1px solid var(--border);
+  scroll-snap-type: x proximity;
   scrollbar-width: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
 }
 
 .archive-category {
@@ -438,6 +461,7 @@ summary:focus-visible {
   background: transparent;
   padding: 0 0.85rem;
   color: #718198;
+  scroll-snap-align: start;
   font-size: 0.82rem;
 }
 
@@ -744,6 +768,11 @@ summary:focus-visible {
     min-height: 3rem;
     padding-inline: 0.7rem;
     font-size: 0.8rem;
+  }
+
+  .category-tabs {
+    height: 3rem;
+    min-height: 3rem;
   }
 
   .feed-title {

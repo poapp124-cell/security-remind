@@ -7,6 +7,8 @@ import {
 } from "@/lib/news-maintenance";
 import { notifyPendingImportantNews } from "@/lib/news-line-notify";
 
+export const maxDuration = 60;
+
 type FeedRegion = "JP" | "GLOBAL" | "DOMESTIC";
 
 type FeedDefinition = {
