@@ -23,8 +23,10 @@ export type NewsEnrichment = {
 };
 
 type ScoredNewsArticle = Omit<NewsEnrichment, "aiSummary" | "glossary">;
-type ArchiveArticleDetails = Pick<NewsEnrichment, "aiSummary" | "glossary"> & {
+type ArchiveArticleDetails = {
   id: number;
+  aiSummary: string;
+  glossary: GlossaryEntry[];
 };
 
 type GeminiResponse = {
@@ -454,6 +456,18 @@ async function processBatches<T>(
   return { processed, errors };
 }
 
+export async function summarizeArchiveArticles(
+  articles: NewsEnrichmentInput[],
+  apiKey: string,
+): Promise<{ processed: ArchiveArticleDetails[]; errors: GeminiResult["errors"] }> {
+  return processBatches(
+    createBatches(articles, MAX_PROMPT_DETAIL_LENGTH),
+    apiKey,
+    "Gemini archive summary batch",
+    enrichArchiveBatch,
+  );
+}
+
 export async function enrichNewsArticles(
   articles: NewsEnrichmentInput[],
   apiKey: string,
@@ -471,12 +485,7 @@ export async function enrichNewsArticles(
   });
   const archiveDetails =
     archiveArticles.length > 0
-      ? await processBatches(
-          createBatches(archiveArticles, MAX_PROMPT_DETAIL_LENGTH),
-          apiKey,
-          "Gemini archive summary batch",
-          enrichArchiveBatch,
-        )
+      ? await summarizeArchiveArticles(archiveArticles, apiKey)
       : { processed: [] as ArchiveArticleDetails[], errors: [] };
   const detailsById = new Map(
     archiveDetails.processed.map((result) => [result.id, result]),
