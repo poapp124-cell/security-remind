@@ -17,14 +17,14 @@ export async function applyNewsRetention(db: Database) {
     DELETE FROM news_articles
     WHERE (
       COALESCE(importance_score, 0) >= CASE
-        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
-        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
       END
       AND COALESCE(published_at, created_at) < NOW() - INTERVAL '365 days'
     ) OR (
       COALESCE(importance_score, 0) < CASE
-        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
-        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
       END
       AND COALESCE(published_at, created_at) < NOW() - INTERVAL '7 days'
     )
@@ -39,8 +39,8 @@ export async function applyNewsRetention(db: Database) {
              ) AS position
       FROM news_articles
       WHERE importance_score >= CASE
-        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
-        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
       END
     )
     DELETE FROM news_articles AS article
@@ -66,8 +66,8 @@ export async function reprocessNewsArticles(db: Database, apiKey: string) {
        OR (
          ai_summary IS NULL
          AND COALESCE(importance_score, 0) >= CASE
-           WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
-           ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+           WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+           ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
          END
        )
     ORDER BY

@@ -22,8 +22,8 @@ export async function GET() {
         SELECT COUNT(*)::INTEGER AS "totalArticles",
                COUNT(*) FILTER (
                  WHERE importance_score >= CASE
-                   WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
-                   ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+                   WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+                   ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
                  END
                )::INTEGER AS "archiveArticles"
         FROM news_articles
