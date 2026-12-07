@@ -1026,13 +1026,18 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               >
                 {selectedArticle.title}
               </h2>
-              <section className="article-detail-section ai-summary-section">
-                <h3>AI要点まとめ</h3>
-                <p>
-                  {selectedArticle.aiSummary ||
-                    "AI要約はまだありません。記事の再処理後に表示されます。"}
-                </p>
-              </section>
+              {isImportantArchiveArticle(
+                selectedArticle.region,
+                selectedArticle.importanceScore,
+              ) && (
+                <section className="article-detail-section ai-summary-section">
+                  <h3>AI要点まとめ</h3>
+                  <p>
+                    {selectedArticle.aiSummary ||
+                      "AI要約はまだありません。記事の再処理後に表示されます。"}
+                  </p>
+                </section>
+              )}
               <section className="article-detail-section rss-summary-section">
                 <h3>元のRSS概要文</h3>
                 <p>
@@ -1041,21 +1046,26 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                     "元記事から取得した概要文はありません。"}
                 </p>
               </section>
-              <section className="article-detail-section glossary-section">
-                <h3>このニュースの用語メモ</h3>
-                {selectedArticle.glossary?.length ? (
-                  <dl className="glossary-list">
-                    {selectedArticle.glossary.map(({ term, meaning }) => (
-                      <div className="glossary-item" key={term}>
-                        <dt>{term}</dt>
-                        <dd>{meaning}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                ) : (
-                  <p className="glossary-empty">記事から専門用語は抽出されていません。</p>
-                )}
-              </section>
+              {isImportantArchiveArticle(
+                selectedArticle.region,
+                selectedArticle.importanceScore,
+              ) && (
+                <section className="article-detail-section glossary-section">
+                  <h3>このニュースの用語メモ</h3>
+                  {selectedArticle.glossary?.length ? (
+                    <dl className="glossary-list">
+                      {selectedArticle.glossary.map(({ term, meaning }) => (
+                        <div className="glossary-item" key={term}>
+                          <dt>{term}</dt>
+                          <dd>{meaning}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : (
+                    <p className="glossary-empty">記事から専門用語は抽出されていません。</p>
+                  )}
+                </section>
+              )}
               <form className="glossary-lookup" onSubmit={lookupGlossaryTerm}>
                 <label htmlFor="glossary-term">用語をその場で調べる</label>
                 <div className="glossary-lookup-controls">

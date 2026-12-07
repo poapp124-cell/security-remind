@@ -57,18 +57,21 @@ export async function reprocessNewsArticles(db: Database, apiKey: string) {
   const pending = await db`
     SELECT id, region, title, summary, detail_content AS "detailContent"
     FROM news_articles
-    WHERE ai_summary IS NULL
-       OR importance_reason IS NULL
+    WHERE importance_reason IS NULL
        OR importance_score IS NULL
        OR (
          region = 'GLOBAL'
          AND title !~ '[ぁ-んァ-ン一-龯]'
        )
+       OR (
+         ai_summary IS NULL
+         AND COALESCE(importance_score, 0) >= CASE
+           WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
+           ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+         END
+       )
     ORDER BY
-      CASE
-        WHEN ai_summary IS NULL OR importance_reason IS NULL OR importance_score IS NULL THEN 0
-        ELSE 1
-      END,
+      CASE WHEN importance_reason IS NULL OR importance_score IS NULL THEN 0 ELSE 1 END,
       created_at DESC
     LIMIT ${MAX_REPROCESS_ARTICLES}
   `;
@@ -99,8 +102,11 @@ export async function reprocessNewsArticles(db: Database, apiKey: string) {
     SET importance_score = enrichment.importance_score,
         importance_reason = enrichment.importance_reason,
         title = COALESCE(enrichment.title, article.title),
-        ai_summary = enrichment.ai_summary,
-        glossary = enrichment.glossary
+        ai_summary = COALESCE(enrichment.ai_summary, article.ai_summary),
+        glossary = CASE
+          WHEN enrichment.ai_summary IS NOT NULL THEN enrichment.glossary
+          ELSE article.glossary
+        END
     FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS enrichment(
       id INTEGER,
       importance_score INTEGER,
