@@ -19,7 +19,8 @@ export async function GET(request: Request) {
                  source_name AS "sourceName", source_url AS "sourceUrl",
                  published_at AS "publishedAt", is_read AS "isRead",
                  importance_score AS "importanceScore",
-                 importance_reason AS "importanceReason"
+                 importance_reason AS "importanceReason",
+                 ai_summary AS "aiSummary", glossary
           FROM news_articles
           WHERE region = ${region}
           ORDER BY published_at DESC NULLS LAST, created_at DESC
@@ -29,7 +30,8 @@ export async function GET(request: Request) {
                  source_name AS "sourceName", source_url AS "sourceUrl",
                  published_at AS "publishedAt", is_read AS "isRead",
                  importance_score AS "importanceScore",
-                 importance_reason AS "importanceReason"
+                 importance_reason AS "importanceReason",
+                 ai_summary AS "aiSummary", glossary
           FROM news_articles
           ORDER BY published_at DESC NULLS LAST, created_at DESC
         `;

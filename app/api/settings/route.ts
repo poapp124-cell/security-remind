@@ -1,6 +1,10 @@
 import { apiError } from "@/lib/api-error";
 import { getDb } from "@/lib/db";
 import {
+  ARCHIVE_IMPORTANCE_THRESHOLD,
+  GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD,
+} from "@/lib/news-importance";
+import {
   applyNewsRetention,
   reprocessNewsArticles,
 } from "@/lib/news-maintenance";
@@ -16,7 +20,12 @@ export async function GET() {
     const [[stats], notifications] = await Promise.all([
       db`
         SELECT COUNT(*)::INTEGER AS "totalArticles",
-               COUNT(*) FILTER (WHERE importance_score >= 85)::INTEGER AS "archiveArticles"
+               COUNT(*) FILTER (
+                 WHERE importance_score >= CASE
+                   WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
+                   ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+                 END
+               )::INTEGER AS "archiveArticles"
         FROM news_articles
       `,
       getNotificationPreferences(db),

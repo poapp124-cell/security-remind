@@ -3,6 +3,10 @@ import {
   enrichNewsArticles,
   type NewsEnrichmentInput,
 } from "@/lib/gemini-news";
+import {
+  ARCHIVE_IMPORTANCE_THRESHOLD,
+  GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD,
+} from "@/lib/news-importance";
 
 type Database = ReturnType<typeof getDb>;
 
@@ -12,10 +16,16 @@ export async function applyNewsRetention(db: Database) {
   const expired = await db`
     DELETE FROM news_articles
     WHERE (
-      importance_score >= 85
+      COALESCE(importance_score, 0) >= CASE
+        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
+        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+      END
       AND COALESCE(published_at, created_at) < NOW() - INTERVAL '365 days'
     ) OR (
-      COALESCE(importance_score, 0) < 85
+      COALESCE(importance_score, 0) < CASE
+        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
+        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+      END
       AND COALESCE(published_at, created_at) < NOW() - INTERVAL '7 days'
     )
     RETURNING id
@@ -28,7 +38,10 @@ export async function applyNewsRetention(db: Database) {
                ORDER BY COALESCE(published_at, created_at) DESC, id DESC
              ) AS position
       FROM news_articles
-      WHERE importance_score >= 85
+      WHERE importance_score >= CASE
+        WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}
+        ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}
+      END
     )
     DELETE FROM news_articles AS article
     USING ranked
@@ -44,7 +57,8 @@ export async function reprocessNewsArticles(db: Database, apiKey: string) {
   const pending = await db`
     SELECT id, region, title, summary, detail_content AS "detailContent"
     FROM news_articles
-    WHERE importance_reason IS NULL
+    WHERE ai_summary IS NULL
+       OR importance_reason IS NULL
        OR importance_score IS NULL
        OR (
          region = 'GLOBAL'
@@ -52,7 +66,7 @@ export async function reprocessNewsArticles(db: Database, apiKey: string) {
        )
     ORDER BY
       CASE
-        WHEN importance_reason IS NULL OR importance_score IS NULL THEN 0
+        WHEN ai_summary IS NULL OR importance_reason IS NULL OR importance_score IS NULL THEN 0
         ELSE 1
       END,
       created_at DESC
@@ -65,21 +79,14 @@ export async function reprocessNewsArticles(db: Database, apiKey: string) {
   const updates = enrichment.processed.map((result) => {
     const original = pendingById.get(result.id);
     const isGlobal = original?.region === "GLOBAL";
-    const translatedDetail =
-      isGlobal && original && result.translatedDetail
-        ? `${result.translatedDetail}\n\n原文タイトル: ${original.title}`
-        : null;
 
     return {
       id: result.id,
       importance_score: result.importanceScore,
       importance_reason: result.importanceReason,
       title: isGlobal ? result.translatedTitle : null,
-      summary:
-        isGlobal && original && original.summary !== null
-          ? result.translatedSummary || original.summary
-          : null,
-      detail_content: translatedDetail,
+      ai_summary: result.aiSummary,
+      glossary: result.glossary,
     };
   });
 
@@ -92,15 +99,15 @@ export async function reprocessNewsArticles(db: Database, apiKey: string) {
     SET importance_score = enrichment.importance_score,
         importance_reason = enrichment.importance_reason,
         title = COALESCE(enrichment.title, article.title),
-        summary = COALESCE(enrichment.summary, article.summary),
-        detail_content = COALESCE(enrichment.detail_content, article.detail_content)
+        ai_summary = enrichment.ai_summary,
+        glossary = enrichment.glossary
     FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS enrichment(
       id INTEGER,
       importance_score INTEGER,
       importance_reason TEXT,
       title TEXT,
-      summary TEXT,
-      detail_content TEXT
+      ai_summary TEXT,
+      glossary JSONB
     )
     WHERE article.id = enrichment.id
     RETURNING article.id

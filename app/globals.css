@@ -707,6 +707,110 @@ summary:focus-visible {
   background: rgb(255 255 255 / 96%) !important;
 }
 
+.article-detail-section {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1.25rem;
+}
+
+.article-detail-section h3,
+.glossary-lookup > label {
+  display: block;
+  margin: 0 0 0.65rem;
+  color: var(--foreground);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.article-detail-section p,
+.glossary-item dd,
+.glossary-lookup-result {
+  margin: 0;
+  color: #53647a;
+  font-size: 0.88rem;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.glossary-list {
+  display: grid;
+  gap: 0.8rem;
+  margin: 0;
+}
+
+.glossary-item dt {
+  margin-bottom: 0.15rem;
+  color: var(--accent-strong);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.glossary-item dd {
+  margin: 0;
+}
+
+.glossary-empty {
+  color: var(--muted) !important;
+}
+
+.glossary-lookup {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1.25rem;
+}
+
+.glossary-lookup-controls {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.glossary-lookup-controls input {
+  min-width: 0;
+  min-height: 2.75rem;
+  flex: 1;
+  border: 1px solid var(--border) !important;
+  border-radius: 0.5rem;
+  background: #fff !important;
+  padding: 0 0.75rem;
+  color: var(--foreground) !important;
+}
+
+.glossary-lookup-controls button {
+  min-width: 4.5rem;
+  border: 1px solid #cbdced;
+  border-radius: 0.5rem;
+  background: #eaf2fb;
+  padding: 0 0.85rem;
+  color: var(--accent-strong);
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.glossary-lookup-controls button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.glossary-lookup-error,
+.glossary-lookup-result {
+  margin: 0.75rem 0 0;
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+.glossary-lookup-error {
+  background: #fbf0f1;
+  color: #8d3f4a;
+}
+
+.glossary-lookup-result {
+  background: #edf4fb;
+  color: #3c648e;
+}
+
 @keyframes drawer-enter {
   from {
     transform: translateX(-100%);
@@ -794,6 +898,14 @@ summary:focus-visible {
 
   .memo-add {
     width: 100%;
+  }
+
+  .glossary-lookup-controls {
+    flex-direction: column;
+  }
+
+  .glossary-lookup-controls button {
+    min-height: 2.75rem;
   }
 }
 

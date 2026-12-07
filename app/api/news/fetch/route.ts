@@ -51,7 +51,7 @@ const FEEDS: FeedDefinition[] = [
 
 const MAX_FEED_SIZE = 2_000_000;
 const MAX_ARTICLES_PER_FEED = 10;
-const MAX_DETAIL_LENGTH = 20_000;
+const MAX_DETAIL_LENGTH = 1_500;
 
 const parser = new Parser<Record<string, unknown>, FeedItem>();
 

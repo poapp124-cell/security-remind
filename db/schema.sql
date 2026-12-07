@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS news_articles (
   is_read BOOLEAN DEFAULT FALSE,
   importance_score INTEGER DEFAULT 50,
   importance_reason TEXT,
+  ai_summary TEXT,
+  glossary JSONB NOT NULL DEFAULT '[]'::jsonb,
   line_notified_at TIMESTAMP WITH TIME ZONE,
   line_notification_claimed_at TIMESTAMP WITH TIME ZONE,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
@@ -18,6 +20,8 @@ CREATE TABLE IF NOT EXISTS news_articles (
 ALTER TABLE news_articles
   ADD COLUMN IF NOT EXISTS importance_score INTEGER DEFAULT 50,
   ADD COLUMN IF NOT EXISTS importance_reason TEXT,
+  ADD COLUMN IF NOT EXISTS ai_summary TEXT,
+  ADD COLUMN IF NOT EXISTS glossary JSONB NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS line_notified_at TIMESTAMP WITH TIME ZONE,
   ADD COLUMN IF NOT EXISTS line_notification_claimed_at TIMESTAMP WITH TIME ZONE;
 

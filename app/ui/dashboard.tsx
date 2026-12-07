@@ -2,13 +2,23 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import {
+  ARCHIVE_IMPORTANCE_THRESHOLD,
+  GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD,
+  isImportantArchiveArticle,
+  type NewsRegion,
+} from "@/lib/news-importance";
+
+type GlossaryItem = { term: string; meaning: string };
 
 type NewsArticle = {
   id: number;
-  region: "JP" | "GLOBAL" | "DOMESTIC";
+  region: NewsRegion;
   title: string;
   summary: string | null;
   detailContent: string | null;
+  aiSummary: string | null;
+  glossary: GlossaryItem[];
   sourceName: string | null;
   sourceUrl: string;
   publishedAt: string | null;
@@ -111,6 +121,13 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [sortMode, setSortMode] = useState<"importance" | "newest">("importance");
   const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
+  const [glossaryQuery, setGlossaryQuery] = useState("");
+  const [glossaryLookup, setGlossaryLookup] = useState<{
+    term: string;
+    meaning: string;
+  } | null>(null);
+  const [glossaryLookupError, setGlossaryLookupError] = useState("");
+  const [glossaryLookupLoading, setGlossaryLookupLoading] = useState(false);
   const [title, setTitle] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -135,7 +152,11 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               .filter((value): value is string => Boolean(value))
               .some((value) => value.toLocaleLowerCase().includes(searchText));
 
-          return (article.importanceScore ?? 0) >= 85 && matchesRegion && matchesSearch;
+          return (
+            isImportantArchiveArticle(article.region, article.importanceScore) &&
+            matchesRegion &&
+            matchesSearch
+          );
         }
 
         return (
@@ -244,6 +265,10 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   }, [selectedArticle]);
 
   async function markAsRead(article: NewsArticle) {
+    setGlossaryQuery("");
+    setGlossaryLookup(null);
+    setGlossaryLookupError("");
+    setGlossaryLookupLoading(false);
     setSelectedArticle(article);
     if (article.isRead) return;
 
@@ -377,7 +402,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
           body: JSON.stringify({ action }),
         });
         await Promise.all([loadData(), loadSettingsStats()]);
-        setNotice(`未翻訳・未採点記事を${result.processed}件再処理しました。`);
+        setNotice(`未翻訳・未採点・要約未生成の記事を${result.processed}件再処理しました。`);
         if (result.errors.length > 0) {
           setError(
             result.errors
@@ -471,6 +496,34 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function lookupGlossaryTerm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const term = glossaryQuery.trim();
+    if (!term) return;
+
+    setGlossaryLookupLoading(true);
+    setGlossaryLookupError("");
+    setGlossaryLookup(null);
+    try {
+      const result = await requestJson<{ term: string; meaning: string }>(
+        "/api/glossary/define",
+        {
+          method: "POST",
+          body: JSON.stringify({ term }),
+        },
+      );
+      setGlossaryLookup(result);
+    } catch (lookupError) {
+      setGlossaryLookupError(
+        lookupError instanceof Error
+          ? lookupError.message
+          : "用語を調べられませんでした。",
+      );
+    } finally {
+      setGlossaryLookupLoading(false);
     }
   }
 
@@ -639,9 +692,13 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                       : REGION_TABS.find((tab) => tab.value === value)?.label ?? value;
                   const count =
                     value === "ALL"
-                      ? articles.filter((item) => (item.importanceScore ?? 0) >= 85).length
+                      ? articles.filter((item) =>
+                          isImportantArchiveArticle(item.region, item.importanceScore),
+                        ).length
                       : articles.filter(
-                          (item) => item.region === value && (item.importanceScore ?? 0) >= 85,
+                          (item) =>
+                            item.region === value &&
+                            isImportantArchiveArticle(item.region, item.importanceScore),
                         ).length;
 
                   return (
@@ -708,8 +765,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                       <span>{article.sourceName || "出典未設定"}</span>
                       <span>{formatNewsTime(article.publishedAt)}</span>
                       {article.importanceReason?.trim() &&
-                      article.importanceScore !== null &&
-                      article.importanceScore >= 85 ? (
+                      isImportantArchiveArticle(article.region, article.importanceScore) ? (
                         <span className="score-chip">
                           重要度 {article.importanceScore}
                         </span>
@@ -733,12 +789,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                 loading
                   ? "読み込み中…"
                   : view === "archive"
-                    ? "重要度85以上の記事がありません"
+                    ? "重要記事はまだありません"
                     : "ニュースがありません"
               }
               description={
                 view === "archive"
-                  ? "重要度85以上の記事はここに保存されます。"
+                  ? `国内${ARCHIVE_IMPORTANCE_THRESHOLD}以上・海外${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}以上の記事がここに保存されます。`
                   : "最新ニュースを取得すると記事が表示されます。"
               }
             />
@@ -891,13 +947,13 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                     suffix={settingsLoading || !settingsData ? "" : "件"}
                   />
                   <StatCard
-                    label="重要アーカイブ（重要度85以上）"
+                    label={`重要アーカイブ（国内${ARCHIVE_IMPORTANCE_THRESHOLD}以上・海外${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}以上）`}
                     value={settingsLoading ? "…" : settingsData?.archiveArticles ?? "—"}
                     suffix={settingsLoading || !settingsData ? "" : "件"}
                   />
                 </div>
                 <p className="retention-note">
-                  重要度85以上の記事は365日（最大200件まで）、通常記事は7日間保存します。
+                  {`重要アーカイブは国内${ARCHIVE_IMPORTANCE_THRESHOLD}以上・海外${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}以上を365日（最大200件まで）保存し、それ以外は7日で整理します。`}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <button
@@ -916,7 +972,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                   >
                     {maintenanceAction === "reprocess"
                       ? "再処理中…"
-                      : "未翻訳・未採点の記事を再処理"}
+                      : "未翻訳・未採点・要約未生成の記事を再処理（最大20件）"}
                   </button>
                 </div>
               </div>
@@ -956,6 +1012,13 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                   {selectedArticle.sourceName || "出典未設定"}
                 </span>
                 <span>{formatNewsTime(selectedArticle.publishedAt)}</span>
+                <span>
+                  重要度{" "}
+                  {selectedArticle.importanceReason?.trim() &&
+                  selectedArticle.importanceScore !== null
+                    ? selectedArticle.importanceScore
+                    : "未採点"}
+                </span>
               </div>
               <h2
                 id="article-title"
@@ -963,22 +1026,62 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               >
                 {selectedArticle.title}
               </h2>
-              {selectedArticle.summary && (
-                <p className="mt-5 whitespace-pre-line border-l-2 border-[#70e1b5] pl-4 text-sm leading-7 text-[#b8c3cd]">
-                  {selectedArticle.summary}
+              <section className="article-detail-section ai-summary-section">
+                <h3>AI要点まとめ</h3>
+                <p>
+                  {selectedArticle.aiSummary ||
+                    "AI要約はまだありません。記事の再処理後に表示されます。"}
                 </p>
-              )}
-              <div className="my-6 border-t border-[#202a35]" />
-              <h3 className="mb-3 text-sm font-semibold text-[#dce4eb]">詳しい解説</h3>
-              <p className="whitespace-pre-line text-sm leading-7 text-[#9ba8b5]">
-                {selectedArticle.detailContent || "詳しい解説はまだ登録されていません。"}
-              </p>
-              <p className="mt-5 text-sm leading-6 text-[#68798e]">
-                {selectedArticle.importanceReason?.trim() &&
-                selectedArticle.importanceScore !== null
-                  ? `重要度 ${selectedArticle.importanceScore} · ${selectedArticle.importanceReason}`
-                  : "重要度: 未採点"}
-              </p>
+              </section>
+              <section className="article-detail-section rss-summary-section">
+                <h3>元のRSS概要文</h3>
+                <p>
+                  {selectedArticle.summary ||
+                    selectedArticle.detailContent ||
+                    "元記事から取得した概要文はありません。"}
+                </p>
+              </section>
+              <section className="article-detail-section glossary-section">
+                <h3>このニュースの用語メモ</h3>
+                {selectedArticle.glossary?.length ? (
+                  <dl className="glossary-list">
+                    {selectedArticle.glossary.map(({ term, meaning }) => (
+                      <div className="glossary-item" key={term}>
+                        <dt>{term}</dt>
+                        <dd>{meaning}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : (
+                  <p className="glossary-empty">記事から専門用語は抽出されていません。</p>
+                )}
+              </section>
+              <form className="glossary-lookup" onSubmit={lookupGlossaryTerm}>
+                <label htmlFor="glossary-term">用語をその場で調べる</label>
+                <div className="glossary-lookup-controls">
+                  <input
+                    id="glossary-term"
+                    value={glossaryQuery}
+                    onChange={(event) => setGlossaryQuery(event.target.value)}
+                    maxLength={80}
+                    required
+                    placeholder="分からない用語を入力"
+                  />
+                  <button type="submit" disabled={glossaryLookupLoading}>
+                    {glossaryLookupLoading ? "調べています…" : "解説"}
+                  </button>
+                </div>
+                {glossaryLookupError && (
+                  <p className="glossary-lookup-error" role="alert">
+                    {glossaryLookupError}
+                  </p>
+                )}
+                {glossaryLookup && (
+                  <p className="glossary-lookup-result" role="status">
+                    <strong>{glossaryLookup.term}:</strong> {glossaryLookup.meaning}
+                  </p>
+                )}
+              </form>
               <div className="mt-7 flex flex-col gap-3 border-t border-[#202a35] pt-5 sm:flex-row">
                 <button
                   onClick={() => void prepareNewsReminder(selectedArticle)}
@@ -994,7 +1097,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                   rel="noreferrer"
                   className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#35414d] px-4 text-sm font-medium text-[#cbd4dc] transition hover:border-[#657584] hover:bg-[#1a242e]"
                 >
-                  元記事を開く <ExternalIcon />
+                  元記事をブラウザで開く <ExternalIcon />
                 </a>
               </div>
             </div>
