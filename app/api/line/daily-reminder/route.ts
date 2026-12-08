@@ -42,6 +42,49 @@ export async function GET(request: Request) {
       return Response.json({ sent: false, skipped: true, reason: "通知は設定画面でOFFです。" });
     }
 
+    const dueSchedules = await db`
+      WITH local_clock AS (
+        SELECT NOW() AT TIME ZONE 'Asia/Tokyo' AS local_now
+      ),
+      scheduled AS (
+        SELECT schedule.id,
+               schedule.time_jst,
+               CASE
+                 WHEN schedule.time_jst > local_clock.local_now::TIME
+                   THEN local_clock.local_now::DATE - 1 + schedule.time_jst
+                 ELSE local_clock.local_now::DATE + schedule.time_jst
+               END AS scheduled_at
+        FROM reminder_schedules AS schedule
+        CROSS JOIN local_clock
+        WHERE schedule.enabled = TRUE
+      ),
+      due AS (
+        SELECT scheduled.id, scheduled.time_jst, scheduled_at::DATE AS schedule_date
+        FROM scheduled
+        CROSS JOIN local_clock
+        WHERE scheduled_at <= local_clock.local_now
+          AND scheduled_at > local_clock.local_now - INTERVAL '120 minutes'
+      )
+      UPDATE reminder_schedules AS schedule
+      SET claimed_date = due.schedule_date,
+          updated_at = NOW()
+      FROM due
+      WHERE schedule.id = due.id
+        AND schedule.last_sent_date IS DISTINCT FROM due.schedule_date
+        AND schedule.claimed_date IS DISTINCT FROM due.schedule_date
+      RETURNING schedule.id,
+                TO_CHAR(schedule.time_jst, 'HH24:MI') AS "timeJst",
+                schedule.claimed_date AS "scheduleDate"
+    `;
+
+    if (dueSchedules.length === 0) {
+      return Response.json({
+        sent: false,
+        skipped: true,
+        reason: "現在の時刻に送信対象のリマインド時間はありません。",
+      });
+    }
+
     const tokyoDate = getTokyoDate();
     const [newsStats] = await db`
       SELECT COUNT(*) FILTER (
@@ -96,26 +139,42 @@ export async function GET(request: Request) {
         ? [`…ほか${reminderStats.openReminderCount - tasks.length}件`]
         : []),
     ].join("\n");
-    const result = await sendLinePushMessage(message);
 
-    if (!result.sent) {
-      return Response.json(
-        {
-          sent: false,
-          error: result.error,
-          unreadNewsCount: newsStats.unreadNewsCount,
-          openReminderCount: reminderStats.openReminderCount,
-        },
-        { status: 503 },
-      );
+    const errors: string[] = [];
+    let sent = 0;
+    for (const schedule of dueSchedules) {
+      const result = await sendLinePushMessage(message);
+      if (!result.sent) {
+        errors.push(`${schedule.timeJst}: ${result.error ?? "LINE通知に失敗しました。"}`);
+        await db`
+          UPDATE reminder_schedules
+          SET claimed_date = NULL, updated_at = NOW()
+          WHERE id = ${schedule.id}
+            AND claimed_date = ${schedule.scheduleDate}::DATE
+        `;
+        continue;
+      }
+
+      await db`
+        UPDATE reminder_schedules
+        SET last_sent_date = ${schedule.scheduleDate}::DATE,
+            updated_at = NOW()
+        WHERE id = ${schedule.id}
+          AND claimed_date = ${schedule.scheduleDate}::DATE
+      `;
+      sent += 1;
     }
 
     return Response.json({
-      sent: true,
+      sent: sent > 0,
+      sentSchedules: dueSchedules
+        .filter((schedule) => !errors.some((error) => error.startsWith(`${schedule.timeJst}:`)))
+        .map((schedule) => schedule.timeJst),
       unreadNewsCount: newsStats.unreadNewsCount,
       featuredNewsCount: featuredNews.length,
       openReminderCount: reminderStats.openReminderCount,
-    });
+      ...(errors.length > 0 ? { errors } : {}),
+    }, { status: errors.length > 0 ? 503 : 200 });
   } catch (error) {
     return apiError(error);
   }

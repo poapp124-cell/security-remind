@@ -36,6 +36,12 @@ type Reminder = {
   relatedNewsId: number | null;
 };
 
+type ReminderSchedule = {
+  id: number;
+  timeJst: string;
+  enabled: boolean;
+};
+
 type ApiError = { error?: string };
 
 type NewsFetchResult = {
@@ -44,7 +50,7 @@ type NewsFetchResult = {
   errors: { source: string; message: string }[];
 };
 
-type DashboardView = "news" | "archive" | "reminders" | "settings";
+type DashboardView = "news" | "archive" | "reminders" | "reminder-times" | "settings";
 type ArchiveRegion = "ALL" | NewsArticle["region"];
 type SettingsData = {
   totalArticles: number;
@@ -67,6 +73,7 @@ const NAV_ITEMS: { href: string; view: DashboardView; label: string }[] = [
   { href: "/", view: "news", label: "ニュース" },
   { href: "/archive", view: "archive", label: "重要アーカイブ" },
   { href: "/reminders", view: "reminders", label: "学習メモ" },
+  { href: "/reminder-times", view: "reminder-times", label: "リマインド時間" },
   { href: "/settings", view: "settings", label: "設定" },
 ];
 
@@ -113,6 +120,8 @@ function formatNewsTime(value: string | null) {
 export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   const [articles, setArticles] = useState<NewsArticle[]>([]);
   const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [reminderSchedules, setReminderSchedules] = useState<ReminderSchedule[]>([]);
+  const [scheduleTime, setScheduleTime] = useState("08:00");
   const [today, setToday] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [region, setRegion] = useState<NewsArticle["region"]>("JP");
@@ -134,7 +143,9 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [fetchingNews, setFetchingNews] = useState(false);
-  const [testingLine, setTestingLine] = useState(false);
+  const [summarizingArticleId, setSummarizingArticleId] = useState<number | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [updatingScheduleId, setUpdatingScheduleId] = useState<number | null>(null);
   const [settingsData, setSettingsData] = useState<SettingsData | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [maintenanceAction, setMaintenanceAction] = useState<MaintenanceAction | null>(null);
@@ -203,6 +214,10 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
     try {
       if (view === "news" || view === "archive") {
         setArticles(await requestJson<NewsArticle[]>("/api/news"));
+      } else if (view === "reminder-times") {
+        setReminderSchedules(
+          await requestJson<ReminderSchedule[]>("/api/reminder-schedules"),
+        );
       } else {
         setReminders(await requestJson<Reminder[]>("/api/reminders"));
       }
@@ -402,7 +417,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
           body: JSON.stringify({ action }),
         });
         await Promise.all([loadData(), loadSettingsStats()]);
-        setNotice(`未翻訳・未採点・要約未生成の記事を${result.processed}件再処理しました。`);
+        setNotice(`未翻訳・未採点の記事を${result.processed}件再処理しました。`);
         if (result.errors.length > 0) {
           setError(
             result.errors
@@ -419,25 +434,6 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
       );
     } finally {
       setMaintenanceAction(null);
-    }
-  }
-
-  async function testLineNotification() {
-    setTestingLine(true);
-    setError("");
-    setNotice("");
-
-    try {
-      await requestJson<{ sent: boolean }>("/api/line/test", { method: "POST" });
-      setNotice("LINEにテスト通知を送信しました。");
-    } catch (testError) {
-      setError(
-        testError instanceof Error
-          ? testError.message
-          : "LINE通知テストに失敗しました。",
-      );
-    } finally {
-      setTestingLine(false);
     }
   }
 
@@ -524,6 +520,108 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
       );
     } finally {
       setGlossaryLookupLoading(false);
+    }
+  }
+
+  async function generateArticleSummary(article: NewsArticle) {
+    setSummarizingArticleId(article.id);
+    setError("");
+    setNotice("");
+    try {
+      const generated = await requestJson<{
+        aiSummary: string;
+        glossary: GlossaryItem[];
+      }>(`/api/articles/${article.id}/summarize`, { method: "POST" });
+      setSelectedArticle((current) =>
+        current?.id === article.id ? { ...current, ...generated } : current,
+      );
+      setArticles((current) =>
+        current.map((item) =>
+          item.id === article.id ? { ...item, ...generated } : item,
+        ),
+      );
+      setNotice("AI要約と用語メモを生成しました。");
+    } catch (summaryError) {
+      setError(
+        summaryError instanceof Error
+          ? summaryError.message
+          : "AI要約を生成できませんでした。",
+      );
+    } finally {
+      setSummarizingArticleId(null);
+    }
+  }
+
+  async function addReminderSchedule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingSchedule(true);
+    setError("");
+    try {
+      const schedule = await requestJson<ReminderSchedule>("/api/reminder-schedules", {
+        method: "POST",
+        body: JSON.stringify({ timeJst: scheduleTime }),
+      });
+      setReminderSchedules((current) =>
+        [...current, schedule].sort((left, right) =>
+          left.timeJst.localeCompare(right.timeJst),
+        ),
+      );
+      setNotice(`${schedule.timeJst} のリマインド時間を追加しました。`);
+    } catch (scheduleError) {
+      setError(
+        scheduleError instanceof Error
+          ? scheduleError.message
+          : "リマインド時間を追加できませんでした。",
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
+
+  async function toggleReminderSchedule(schedule: ReminderSchedule) {
+    setUpdatingScheduleId(schedule.id);
+    setError("");
+    try {
+      const updated = await requestJson<ReminderSchedule>(
+        `/api/reminder-schedules/${schedule.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ enabled: !schedule.enabled }),
+        },
+      );
+      setReminderSchedules((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch (scheduleError) {
+      setError(
+        scheduleError instanceof Error
+          ? scheduleError.message
+          : "リマインド時間を更新できませんでした。",
+      );
+    } finally {
+      setUpdatingScheduleId(null);
+    }
+  }
+
+  async function deleteReminderSchedule(schedule: ReminderSchedule) {
+    setUpdatingScheduleId(schedule.id);
+    setError("");
+    try {
+      await requestJson(`/api/reminder-schedules/${schedule.id}`, {
+        method: "DELETE",
+      });
+      setReminderSchedules((current) =>
+        current.filter((item) => item.id !== schedule.id),
+      );
+      setNotice(`${schedule.timeJst} のリマインド時間を削除しました。`);
+    } catch (scheduleError) {
+      setError(
+        scheduleError instanceof Error
+          ? scheduleError.message
+          : "リマインド時間を削除できませんでした。",
+      );
+    } finally {
+      setUpdatingScheduleId(null);
     }
   }
 
@@ -897,13 +995,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                   {fetchingNews ? "ニュースを取得中…" : "今すぐニュースを取得"}
                 </span>
               </button>
-              <button
-                onClick={() => void testLineNotification()}
-                disabled={testingLine}
-                className="min-h-12 rounded-lg border border-[#315c4d] bg-[#173128] px-4 py-3 text-sm font-semibold text-[#9de8c5] transition hover:bg-[#1c3b2e] disabled:cursor-wait disabled:opacity-60"
+              <Link
+                href="/reminder-times"
+                className="flex min-h-12 items-center justify-center rounded-lg border border-[#35414d] px-4 py-3 text-sm font-semibold text-[#cbd4dc] transition hover:bg-[#1a242e]"
               >
-                {testingLine ? "LINE通知を送信中…" : "LINEテスト通知を送信"}
-              </button>
+                リマインド時間を管理
+              </Link>
             </div>
 
             <div className="mt-6 border-t border-[#202a35] pt-5">
@@ -921,7 +1018,7 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                 />
                 <NotificationOption
                   title="毎日の確認リマインド"
-                  description="毎日8時と21時にニュースと学習メモを通知"
+                  description="全体のON/OFF。個別の時刻は「リマインド時間」で管理"
                   checked={settingsData?.notifications.dailyReminderEnabled ?? false}
                   disabled={settingsLoading || !settingsData || savingNotification !== null}
                   saving={savingNotification === "dailyReminderEnabled"}
@@ -972,11 +1069,84 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                   >
                     {maintenanceAction === "reprocess"
                       ? "再処理中…"
-                      : "未翻訳・未採点・要約未生成の記事を再処理（最大20件）"}
+                      : "未翻訳・未採点の記事を再処理（最大20件）"}
                   </button>
                 </div>
               </div>
             </details>
+          </section>
+        )}
+
+        {view === "reminder-times" && (
+          <section className="content-panel">
+            <div className="mb-6">
+              <h3 className="text-lg font-semibold text-[#edf2f6]">リマインド時間</h3>
+              <p className="mt-1 text-sm text-[#8895a4]">
+                日本時間（JST）の時刻ごとに通知を設定できます。Vercel Hobbyでは実行時刻が最大約59分ずれるため、設定時刻から最大約2時間以内に通知されます。設定画面の「毎日の確認リマインド」がOFFの場合、時刻がONでも通知されません。
+              </p>
+            </div>
+            <form
+              onSubmit={addReminderSchedule}
+              className="flex flex-col gap-3 border-b border-[#202a35] pb-5 sm:flex-row sm:items-end"
+            >
+              <label className="flex flex-1 flex-col gap-2 text-sm font-medium text-[#cbd4dc]">
+                新しいリマインド時間
+                <input
+                  type="time"
+                  value={scheduleTime}
+                  onChange={(event) => setScheduleTime(event.target.value)}
+                  required
+                  className="min-h-11 rounded-lg border border-[#35414d] bg-[#111820] px-3 text-base"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={savingSchedule}
+                className="min-h-11 rounded-lg bg-[#70e1b5] px-5 text-sm font-semibold text-[#0b1712] disabled:opacity-60"
+              >
+                {savingSchedule ? "追加中…" : "時間を追加"}
+              </button>
+            </form>
+            {loading ? (
+              <p className="py-6 text-sm text-[#8895a4]">時刻を読み込んでいます…</p>
+            ) : reminderSchedules.length > 0 ? (
+              <ul className="divide-y divide-[#202a35]">
+                {reminderSchedules.map((schedule) => (
+                  <li
+                    key={schedule.id}
+                    className="flex min-h-[76px] items-center justify-between gap-4 py-3"
+                  >
+                    <span className="text-3xl font-medium tabular-nums text-[#243247]">
+                      {schedule.timeJst}
+                    </span>
+                    <div className="flex items-center gap-4">
+                      <label className="flex items-center gap-2 text-sm text-[#53647a]">
+                        <input
+                          type="checkbox"
+                          checked={schedule.enabled}
+                          disabled={updatingScheduleId === schedule.id}
+                          onChange={() => void toggleReminderSchedule(schedule)}
+                          aria-label={`${schedule.timeJst}を${schedule.enabled ? "OFF" : "ON"}にする`}
+                        />
+                        {schedule.enabled ? "ON" : "OFF"}
+                      </label>
+                      <button
+                        type="button"
+                        disabled={updatingScheduleId === schedule.id}
+                        onClick={() => void deleteReminderSchedule(schedule)}
+                        className="min-h-10 rounded-lg px-3 text-sm text-[#a64b56] hover:bg-[#f8e9eb] disabled:opacity-50"
+                      >
+                        削除
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="py-6 text-sm text-[#8895a4]">
+                登録された時刻はありません。時刻を追加してください。
+              </p>
+            )}
           </section>
         )}
       </div>
@@ -1026,30 +1196,30 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
               >
                 {selectedArticle.title}
               </h2>
-              {isImportantArchiveArticle(
-                selectedArticle.region,
-                selectedArticle.importanceScore,
-              ) && (
-                <section className="article-detail-section ai-summary-section">
-                  <h3>AI要点まとめ</h3>
-                  <p>
-                    {selectedArticle.aiSummary ||
-                      "AI要約はまだありません。記事の再処理後に表示されます。"}
-                  </p>
-                </section>
-              )}
-              <section className="article-detail-section rss-summary-section">
-                <h3>元のRSS概要文</h3>
-                <p>
-                  {selectedArticle.summary ||
-                    selectedArticle.detailContent ||
-                    "元記事から取得した概要文はありません。"}
-                </p>
+              <section className="article-detail-section ai-summary-section">
+                {selectedArticle.aiSummary ? (
+                  <>
+                    <h3>AI要点まとめ</h3>
+                    <p>{selectedArticle.aiSummary}</p>
+                  </>
+                ) : (
+                  <>
+                    <h3>AI要点まとめ</h3>
+                    <p>AI要約と用語メモはまだ生成されていません。</p>
+                    <button
+                      type="button"
+                      onClick={() => void generateArticleSummary(selectedArticle)}
+                      disabled={summarizingArticleId === selectedArticle.id}
+                      className="mt-3 min-h-10 rounded-lg bg-[#70e1b5] px-4 text-sm font-semibold text-[#0b1712] disabled:cursor-wait disabled:opacity-60"
+                    >
+                      {summarizingArticleId === selectedArticle.id
+                        ? "AI要約・用語メモを生成中…"
+                        : "AI要約・用語メモを生成する"}
+                    </button>
+                  </>
+                )}
               </section>
-              {isImportantArchiveArticle(
-                selectedArticle.region,
-                selectedArticle.importanceScore,
-              ) && (
+              {selectedArticle.aiSummary && (
                 <section className="article-detail-section glossary-section">
                   <h3>このニュースの用語メモ</h3>
                   {selectedArticle.glossary?.length ? (
@@ -1066,6 +1236,14 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                   )}
                 </section>
               )}
+              <section className="article-detail-section rss-summary-section">
+                <h3>元のRSS概要文</h3>
+                <p>
+                  {selectedArticle.summary ||
+                    selectedArticle.detailContent ||
+                    "元記事から取得した概要文はありません。"}
+                </p>
+              </section>
               <form className="glossary-lookup" onSubmit={lookupGlossaryTerm}>
                 <label htmlFor="glossary-term">用語をその場で調べる</label>
                 <div className="glossary-lookup-controls">
