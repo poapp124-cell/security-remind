@@ -2,6 +2,10 @@ import { apiError } from "@/lib/api-error";
 import { getDb } from "@/lib/db";
 import { sendLinePushMessage } from "@/lib/line-notify";
 import { getNotificationPreferences } from "@/lib/notification-preferences";
+import {
+  ARCHIVE_IMPORTANCE_THRESHOLD,
+  GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD,
+} from "@/lib/news-importance";
 
 function getTokyoDate() {
   const parts = new Map(
@@ -97,11 +101,13 @@ export async function GET(request: Request) {
       FROM news_articles
     `;
     const featuredNews = await db`
-      SELECT region, title, importance_score AS "importanceScore"
+      SELECT id, region, title, source_url AS "sourceUrl",
+             importance_score AS "importanceScore"
       FROM news_articles
-      WHERE importance_score >= 85
-      ORDER BY importance_score DESC,
-               COALESCE(published_at, created_at) DESC,
+      WHERE published_at >= NOW() - INTERVAL '24 hours'
+         OR created_at >= NOW() - INTERVAL '24 hours'
+      ORDER BY importance_score DESC NULLS LAST,
+               GREATEST(COALESCE(published_at, created_at), created_at) DESC,
                id DESC
       LIMIT 3
     `;
@@ -118,31 +124,108 @@ export async function GET(request: Request) {
       LIMIT 10
     `;
 
-    const message = [
-      "今日もセキュリティニュースと学習メモを確認しよう！",
-      "",
-      `本日の未読ニュース: ${newsStats.unreadNewsCount}件`,
-      "",
-      "注目ニュース:",
-      ...(featuredNews.length > 0
-        ? featuredNews.map(
-            (article, index) =>
-              `${index + 1}. [${article.importanceScore} / ${article.region}] ${Array.from(article.title).slice(0, 250).join("")}`,
-          )
-        : ["- 注目ニュースはありません。"]),
-      "",
-      `未完了の学習メモ: ${reminderStats.openReminderCount}件`,
-      ...(tasks.length > 0
-        ? tasks.map((task) => `- ${Array.from(task.title).slice(0, 300).join("")}`)
-        : ["- タスクはありません。"]),
-      ...(reminderStats.openReminderCount > tasks.length
-        ? [`…ほか${reminderStats.openReminderCount - tasks.length}件`]
-        : []),
-    ].join("\n");
-
     const errors: string[] = [];
     let sent = 0;
+    const selectedRecommendationIds: number[] = [];
     for (const schedule of dueSchedules) {
+      const excludedIds = [
+        ...featuredNews.map((article) => Number(article.id)),
+        ...selectedRecommendationIds,
+      ];
+      const excludedIdsLiteral = `{${excludedIds.join(",")}}`;
+      const [recommendedArticle] = await db`
+        WITH candidate AS (
+          SELECT id
+          FROM news_articles
+          WHERE NOT (id = ANY(${excludedIdsLiteral}::INTEGER[]))
+            AND (
+              (
+                recommended_at IS NULL
+                AND (
+                  importance_score >= 70
+                  OR importance_score >= CASE
+                    WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+                    ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+                  END
+                )
+                AND (
+                  published_at >= NOW() - INTERVAL '30 days'
+                  OR created_at >= NOW() - INTERVAL '30 days'
+                )
+              )
+              OR is_read IS NOT TRUE
+            )
+            AND (
+              recommendation_claimed_at IS NULL
+              OR recommendation_claimed_at < NOW() - INTERVAL '15 minutes'
+            )
+          ORDER BY
+            CASE
+              WHEN recommended_at IS NULL
+               AND (
+                 importance_score >= 70
+                 OR importance_score >= CASE
+                   WHEN region = 'GLOBAL' THEN ${GLOBAL_ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+                   ELSE ${ARCHIVE_IMPORTANCE_THRESHOLD}::INTEGER
+                 END
+               )
+               AND (
+                 published_at >= NOW() - INTERVAL '30 days'
+                 OR created_at >= NOW() - INTERVAL '30 days'
+               )
+              THEN 0
+              ELSE 1
+            END,
+            CASE WHEN is_read IS NOT TRUE THEN 0 ELSE 1 END,
+            importance_score DESC NULLS LAST,
+            GREATEST(COALESCE(published_at, created_at), created_at) DESC,
+            id DESC
+          LIMIT 1
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE news_articles AS article
+        SET recommendation_claimed_at = NOW()
+        FROM candidate
+        WHERE article.id = candidate.id
+        RETURNING article.id, article.region, article.title,
+                  article.source_name AS "sourceName",
+                  article.source_url AS "sourceUrl",
+                  article.importance_score AS "importanceScore"
+      `;
+      if (recommendedArticle) {
+        selectedRecommendationIds.push(Number(recommendedArticle.id));
+      }
+
+      const message = [
+        "今日もセキュリティニュースと学習メモを確認しよう！",
+        "",
+        `本日の未読ニュース: ${newsStats.unreadNewsCount}件`,
+        "",
+        "直近24時間以内の注目ニュース:",
+        ...(featuredNews.length > 0
+          ? featuredNews.map(
+              (article, index) =>
+                `${index + 1}. [${article.importanceScore ?? "未採点"} / ${article.region}] ${Array.from(article.title).slice(0, 180).join("")}\n${Array.from(article.sourceUrl).slice(0, 250).join("")}`,
+            )
+          : ["直近24時間以内に新しいニュースはありません。"]),
+        "",
+        "今日のおすすめ記事:",
+        ...(recommendedArticle
+          ? [
+              `[${recommendedArticle.importanceScore ?? "未採点"} / ${recommendedArticle.region}] ${Array.from(recommendedArticle.title).slice(0, 200).join("")}`,
+              Array.from(recommendedArticle.sourceUrl).slice(0, 250).join(""),
+            ]
+          : ["おすすめできる未読記事はありません。"]),
+        "",
+        `未完了の学習メモ: ${reminderStats.openReminderCount}件`,
+        ...(tasks.length > 0
+          ? tasks.map((task) => `- ${Array.from(task.title).slice(0, 220).join("")}`)
+          : ["- タスクはありません。"]),
+        ...(reminderStats.openReminderCount > tasks.length
+          ? [`…ほか${reminderStats.openReminderCount - tasks.length}件`]
+          : []),
+      ].join("\n");
+
       const result = await sendLinePushMessage(message);
       if (!result.sent) {
         errors.push(`${schedule.timeJst}: ${result.error ?? "LINE通知に失敗しました。"}`);
@@ -152,6 +235,13 @@ export async function GET(request: Request) {
           WHERE id = ${schedule.id}
             AND claimed_date = ${schedule.scheduleDate}::DATE
         `;
+        if (recommendedArticle) {
+          await db`
+            UPDATE news_articles
+            SET recommendation_claimed_at = NULL
+            WHERE id = ${recommendedArticle.id}
+          `;
+        }
         continue;
       }
 
@@ -162,6 +252,15 @@ export async function GET(request: Request) {
         WHERE id = ${schedule.id}
           AND claimed_date = ${schedule.scheduleDate}::DATE
       `;
+      if (recommendedArticle) {
+        await db`
+          UPDATE news_articles
+          SET recommended_at = NOW(),
+              recommendation_claimed_at = NULL
+          WHERE id = ${recommendedArticle.id}
+            AND recommendation_claimed_at IS NOT NULL
+        `;
+      }
       sent += 1;
     }
 
