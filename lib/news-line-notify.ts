@@ -1,4 +1,5 @@
 import { getDb } from "@/lib/db";
+import { getAppUrl } from "@/lib/app-url";
 import {
   isLineNotifyConfigured,
   sendLinePushMessage,
@@ -13,7 +14,6 @@ type PendingLineArticle = {
   title: string;
   importanceScore: number;
   importanceReason: string | null;
-  sourceUrl: string;
 };
 
 type LineNotificationError = { source: string; message: string };
@@ -29,7 +29,6 @@ function formatArticle(article: PendingLineArticle) {
     `重要度: ${article.importanceScore}`,
     `タイトル: ${limitText(article.title, 300)}`,
     `重要度理由: ${limitText(article.importanceReason ?? "未設定", 300)}`,
-    `元記事URL: ${limitText(article.sourceUrl, 1_500)}`,
   ].join("\n");
 }
 
@@ -155,8 +154,7 @@ export async function notifyPendingImportantNews(db: Database) {
       WHERE article.id = candidates.id
       RETURNING article.id, article.region, article.title,
                 article.importance_score AS "importanceScore",
-                article.importance_reason AS "importanceReason",
-                article.source_url AS "sourceUrl"
+                article.importance_reason AS "importanceReason"
     `) as PendingLineArticle[];
   } catch (error) {
     return {
@@ -167,7 +165,8 @@ export async function notifyPendingImportantNews(db: Database) {
 
   let notified = 0;
   for (const group of groupArticles(articles)) {
-    const result = await sendLinePushMessage(group.text);
+    const message = `${group.text}\n\nSecurityニュースを開く: ${getAppUrl()}`;
+    const result = await sendLinePushMessage(message);
     try {
       await updateNotificationState(db, group.articles, result.sent);
       if (result.sent) {

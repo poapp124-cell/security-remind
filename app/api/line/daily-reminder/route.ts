@@ -1,4 +1,5 @@
 import { apiError } from "@/lib/api-error";
+import { getAppUrl } from "@/lib/app-url";
 import { getDb } from "@/lib/db";
 import { sendLinePushMessage } from "@/lib/line-notify";
 import { getNotificationPreferences } from "@/lib/notification-preferences";
@@ -101,8 +102,7 @@ export async function GET(request: Request) {
       FROM news_articles
     `;
     const featuredNews = await db`
-      SELECT id, region, title, source_url AS "sourceUrl",
-             importance_score AS "importanceScore"
+      SELECT id, region, title, importance_score AS "importanceScore"
       FROM news_articles
       WHERE published_at >= NOW() - INTERVAL '24 hours'
          OR created_at >= NOW() - INTERVAL '24 hours'
@@ -189,7 +189,6 @@ export async function GET(request: Request) {
         WHERE article.id = candidate.id
         RETURNING article.id, article.region, article.title,
                   article.source_name AS "sourceName",
-                  article.source_url AS "sourceUrl",
                   article.importance_score AS "importanceScore"
       `;
       if (recommendedArticle) {
@@ -205,7 +204,7 @@ export async function GET(request: Request) {
         ...(featuredNews.length > 0
           ? featuredNews.map(
               (article, index) =>
-                `${index + 1}. [${article.importanceScore ?? "未採点"} / ${article.region}] ${Array.from(article.title).slice(0, 180).join("")}\n${Array.from(article.sourceUrl).slice(0, 250).join("")}`,
+                  `${index + 1}. [${article.importanceScore ?? "未採点"} / ${article.region}] ${Array.from(article.title).slice(0, 180).join("")}`,
             )
           : ["直近24時間以内に新しいニュースはありません。"]),
         "",
@@ -213,7 +212,6 @@ export async function GET(request: Request) {
         ...(recommendedArticle
           ? [
               `[${recommendedArticle.importanceScore ?? "未採点"} / ${recommendedArticle.region}] ${Array.from(recommendedArticle.title).slice(0, 200).join("")}`,
-              Array.from(recommendedArticle.sourceUrl).slice(0, 250).join(""),
             ]
           : ["おすすめできる未読記事はありません。"]),
         "",
@@ -224,6 +222,8 @@ export async function GET(request: Request) {
         ...(reminderStats.openReminderCount > tasks.length
           ? [`…ほか${reminderStats.openReminderCount - tasks.length}件`]
           : []),
+        "",
+        `Securityニュースを開く: ${getAppUrl()}`,
       ].join("\n");
 
       const result = await sendLinePushMessage(message);
