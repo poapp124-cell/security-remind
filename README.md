@@ -1,48 +1,52 @@
-# Security Morning Brief
+# Securityニュース
 
-個人利用向けのセキュリティニュースと学習リマインダーです。Next.js App Router、TypeScript、Tailwind CSS、Neon PostgreSQL で動作します。
+RSSから国内・海外のセキュリティニュースを集め、重要度を確認しながら読む個人向けニュースアプリです。重要記事のアーカイブ、学習メモ、記事ごとのAI要約・用語メモ・AIチャット、LINE通知に対応しています。
+
+## 主な機能
+
+- JP、GLOBAL、DOMESTICのニュースを取得し、重要度や新着順で閲覧
+- 重要アーカイブ: 国内は重要度85以上、GLOBALは92以上
+- 記事詳細から、必要な記事だけAI要約・用語メモを生成。AIチャットや用語検索も利用可能
+- 学習メモの追加・完了・削除と、JSTリマインド時刻の管理
+- 重要度90以上の速報LINE通知と、定時LINEリマインド
+- 記事を自動整理: アーカイブ対象は365日（最大200件）、それ以外は7日
 
 ## セットアップ
 
-1. Neon コンソールでプロジェクトとデータベースを作成し、接続文字列（pooled connection string 推奨）を取得します。
-2. リポジトリのルートにある `.env.local` に、Neon の接続文字列を設定します。
+1. NeonでPostgreSQLデータベースを作り、接続文字列を取得します。
+2. ルートに `.env.local` を作成します。
 
    ```dotenv
    DATABASE_URL="postgresql://USER:PASSWORD@HOST/neondb?sslmode=require"
-   CRON_SECRET="long-random-secret"
    GEMINI_API_KEY="your-gemini-api-key"
+   LINE_CHANNEL_ACCESS_TOKEN="your-line-channel-access-token"
+   LINE_USER_ID="your-line-user-id"
+   CRON_SECRET="long-random-secret"
+   APP_URL="https://your-app.example"
    ```
 
-   `USER`、`PASSWORD`、`HOST` は Neon が発行した値に置き換えてください。`CRON_SECRET` は任意ですが、Vercel Cron を使う場合は十分に長いランダム値を設定し、Vercel の環境変数にも登録してください。`GEMINI_API_KEY` は AI 翻訳・重要度判定に必要です。未設定時も RSS 取得は動作し、重要度は既定値になります。`.env.local` は Git 管理対象外です。秘密情報に `NEXT_PUBLIC_` 接頭辞は付けないでください。
+   `DATABASE_URL` は必須です。Gemini機能には `GEMINI_API_KEY`、LINE通知にはLINEの2項目を設定してください。`CRON_SECRET` はCron認証用、`APP_URL` はLINEメッセージからアプリを開くURLです。秘密情報に `NEXT_PUBLIC_` 接頭辞を付けないでください。
 
-3. 新しいデータベースでは Neon SQL Editor で `db/schema.sql` を実行します。既存データベースでは [`db/migrations/002_ai_importance_and_domestic.sql`](./db/migrations/002_ai_importance_and_domestic.sql) を実行してカラムと `DOMESTIC` 区分を追加します。
-4. 同じ SQL Editor で `db/seed.sql` を実行し、日本・世界の記事を各3件登録します。記事は UI 確認用の架空サンプルで、リンク先も `example.com` です。
-5. ローカルで起動します。
+3. Neon SQL Editorでデータベースを準備します。
+   - 新規DB: [`db/schema.sql`](./db/schema.sql) を実行後、[`006_reminder_schedules.sql`](./db/migrations/006_reminder_schedules.sql) と [`007_reminder_recommendation_history.sql`](./db/migrations/007_reminder_recommendation_history.sql) を実行します。
+   - 既存DB: 未適用のマイグレーションを番号順に `002` から `007` まで実行します。特に `006` はリマインド時刻テーブル、`007` はおすすめ記事の送信履歴に必要です。
+4. 開発サーバーを起動します。
 
    ```bash
    npm install
    npm run dev
    ```
 
-   [http://localhost:3000](http://localhost:3000) を開きます。`DATABASE_URL` がない場合でも画面は表示されますが、API は設定が必要な旨を返します。
+   ブラウザーで [http://localhost:3000](http://localhost:3000) を開きます。
 
-## API
+## 使い方
 
-- `GET /api/news?region=JP|GLOBAL|DOMESTIC` — ニュース一覧（region 省略時は全件）
-- `POST /api/news/fetch` — 7つのRSSから最新記事を取得して重複を避けて保存
-- `GET /api/news/fetch` — Vercel Cron 用。`CRON_SECRET` 設定時は `Authorization: Bearer <CRON_SECRET>` が必要
-- `PATCH /api/news/:id` — `{ "isRead": true }` で既読状態を更新
-- `GET /api/reminders` — 期限順のリマインダー一覧
-- `POST /api/reminders` — `{ "title": "...", "remindAt": "ISO日時", "relatedNewsId": 1 }`
-- `PATCH /api/reminders/:id` — `{ "isCompleted": true }` で完了状態を更新
-- `DELETE /api/reminders/:id` — リマインダー削除
+- 左上のメニューから「ニュース」「重要アーカイブ」「学習メモ」「リマインド時間」「設定」を切り替えます。
+- 記事を開くと詳細を確認できます。「AI要約・用語メモを生成する」で内容を生成し、記事内のチャット欄で追加の質問ができます。会話は記事詳細を開いている間だけ保持されます。
+- 「設定」ではニュースの手動取得、重要速報と定時リマインドの全体ON/OFFを操作します。個別の通知時刻は「リマインド時間」で追加・ON/OFF・削除できます。
 
-## Vercel
+## LINE通知・デプロイ
 
-プロジェクトの Settings → Environment Variables に `DATABASE_URL` を登録してデプロイしてください。デプロイ先から Neon に接続できるよう、Neon の接続文字列とネットワーク設定も確認してください。
+Vercelへデプロイする場合は、`.env.local` の必要な環境変数をVercelの Environment Variables にも登録します。`vercel.json` のCronはニュース取得と定時リマインドAPIを呼び出します。リマインド時刻はJSTで管理され、Cronの実行遅延を許容して送信します。Cron認証のため `CRON_SECRET` を設定してください。
 
-[`vercel.json`](./vercel.json) は毎日 22:00 UTC（日本時間 07:00）に `GET /api/news/fetch` を実行します。RSS の定期実行には `CRON_SECRET` を登録してください。ダッシュボードの「最新ニュースを取得」ボタンは認証不要の `POST` を使います。スケジュールを変更する場合は `vercel.json` の cron 式を調整してください。
-
-RSS の新着と重要度未判定の記事は `GEMINI_API_KEY` がある場合、`gemini-2.5-flash` で複数件ずつ処理します。海外記事は日本語に翻訳され、全区分に重要度スコアと理由が保存されます。Gemini が未設定または処理に失敗した場合、ニュース取得自体は継続します。
-
-このアプリ自体に認証機能はありません。個人利用のために公開デプロイする場合は、URLを第三者が利用できないよう Vercel の Deployment Protection などでアクセスを制限してください。
+アプリ自体にユーザー認証はありません。公開デプロイする場合は、Vercel Deployment Protectionなどでアクセスを制限してください。
