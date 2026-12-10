@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ARCHIVE_IMPORTANCE_THRESHOLD,
@@ -40,6 +40,11 @@ type ReminderSchedule = {
   id: number;
   timeJst: string;
   enabled: boolean;
+};
+
+type ArticleChatMessage = {
+  role: "user" | "assistant";
+  content: string;
 };
 
 type ApiError = { error?: string };
@@ -130,6 +135,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [sortMode, setSortMode] = useState<"importance" | "newest">("importance");
   const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
+  const selectedArticleIdRef = useRef<number | null>(null);
+  const chatRequestTokenRef = useRef(0);
+  const [chatMessages, setChatMessages] = useState<ArticleChatMessage[]>([]);
+  const [chatQuestion, setChatQuestion] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState("");
   const [glossaryQuery, setGlossaryQuery] = useState("");
   const [glossaryLookup, setGlossaryLookup] = useState<{
     term: string;
@@ -272,7 +283,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
     if (!selectedArticle) return;
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setSelectedArticle(null);
+      if (event.key === "Escape") {
+        chatRequestTokenRef.current += 1;
+        selectedArticleIdRef.current = null;
+        setSelectedArticle(null);
+        setChatLoading(false);
+      }
     }
 
     window.addEventListener("keydown", handleKeyDown);
@@ -280,6 +296,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
   }, [selectedArticle]);
 
   async function markAsRead(article: NewsArticle) {
+    chatRequestTokenRef.current += 1;
+    selectedArticleIdRef.current = article.id;
+    setChatMessages([]);
+    setChatQuestion("");
+    setChatError("");
+    setChatLoading(false);
     setGlossaryQuery("");
     setGlossaryLookup(null);
     setGlossaryLookupError("");
@@ -482,7 +504,10 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
           relatedNewsId: article.id,
         }),
       });
+      chatRequestTokenRef.current += 1;
+      selectedArticleIdRef.current = null;
       setSelectedArticle(null);
+      setChatLoading(false);
       setNotice("復習メモを追加しました。");
     } catch (actionError) {
       setError(
@@ -521,6 +546,57 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
     } finally {
       setGlossaryLookupLoading(false);
     }
+  }
+
+  async function sendArticleQuestion(question: string) {
+    const article = selectedArticle;
+    const trimmedQuestion = question.trim();
+    if (!article || !trimmedQuestion || chatLoading) return;
+
+    const conversation = [
+      ...chatMessages,
+      { role: "user" as const, content: trimmedQuestion },
+    ].slice(-8);
+    const requestToken = ++chatRequestTokenRef.current;
+    setChatMessages(conversation);
+    setChatQuestion("");
+    setChatError("");
+    setChatLoading(true);
+    try {
+      const result = await requestJson<{ answer: string }>(
+        `/api/articles/${article.id}/chat`,
+        {
+          method: "POST",
+          body: JSON.stringify({ messages: conversation }),
+        },
+      );
+      if (
+        selectedArticleIdRef.current === article.id &&
+        chatRequestTokenRef.current === requestToken
+      ) {
+        setChatMessages((current) =>
+          [...current, { role: "assistant" as const, content: result.answer }].slice(-8),
+        );
+      }
+    } catch (chatRequestError) {
+      if (
+        selectedArticleIdRef.current === article.id &&
+        chatRequestTokenRef.current === requestToken
+      ) {
+        setChatError(
+          chatRequestError instanceof Error
+            ? chatRequestError.message
+            : "記事について回答できませんでした。",
+        );
+      }
+    } finally {
+      if (chatRequestTokenRef.current === requestToken) setChatLoading(false);
+    }
+  }
+
+  function submitArticleQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void sendArticleQuestion(chatQuestion);
   }
 
   async function generateArticleSummary(article: NewsArticle) {
@@ -1155,7 +1231,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
         <div
           className="dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[#030609]/80 p-4 backdrop-blur-sm"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setSelectedArticle(null);
+            if (event.target === event.currentTarget) {
+              chatRequestTokenRef.current += 1;
+              selectedArticleIdRef.current = null;
+              setSelectedArticle(null);
+              setChatLoading(false);
+            }
           }}
         >
           <section
@@ -1169,7 +1250,12 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                 ニュースの詳細
               </span>
               <button
-                onClick={() => setSelectedArticle(null)}
+                onClick={() => {
+                  chatRequestTokenRef.current += 1;
+                  selectedArticleIdRef.current = null;
+                  setSelectedArticle(null);
+                  setChatLoading(false);
+                }}
                 className="grid size-8 place-items-center rounded-lg text-[#9ba7b3] hover:bg-[#202a35] hover:text-white"
                 aria-label="閉じる"
               >
@@ -1270,6 +1356,79 @@ export default function Dashboard({ view = "news" }: { view?: DashboardView }) {
                   </p>
                 )}
               </form>
+              <section className="article-detail-section" aria-labelledby="article-chat-heading">
+                <h3 id="article-chat-heading">この記事についてAIに質問</h3>
+                <div
+                  aria-live="polite"
+                  className="mb-4 flex max-h-80 flex-col gap-3 overflow-y-auto rounded-lg border border-[#dce5ef] bg-[#f7f9fc] p-3"
+                >
+                  {chatMessages.length === 0 && (
+                    <p className="text-sm leading-6 text-[#748399]">
+                      記事の内容や用語、背景について質問できます。
+                    </p>
+                  )}
+                  {chatMessages.map((message, index) => (
+                    <div
+                      key={`${index}-${message.role}`}
+                      className={`max-w-[90%] whitespace-pre-line rounded-lg px-3 py-2 text-sm leading-6 ${
+                        message.role === "user"
+                          ? "self-end bg-[#e5eff9] text-[#31577d]"
+                          : "self-start border border-[#e1e8f0] bg-white text-[#3d4c60]"
+                      }`}
+                    >
+                      <span className="mb-1 block text-xs font-semibold text-[#748399]">
+                        {message.role === "user" ? "あなた" : "AI"}
+                      </span>
+                      {message.content}
+                    </div>
+                  ))}
+                  {chatLoading && (
+                    <p className="self-start text-sm text-[#748399]" role="status">
+                      AIが回答を作成しています…
+                    </p>
+                  )}
+                </div>
+                {chatError && (
+                  <p className="mb-3 text-sm text-[#a64b56]" role="alert">
+                    {chatError}
+                  </p>
+                )}
+                <div className="mb-3 flex flex-wrap gap-2">
+                  {[
+                    "この記事をわかりやすく解説して",
+                    "影響や背景を教えて",
+                    "押さえるべき対策を教えて",
+                  ].map((question) => (
+                    <button
+                      key={question}
+                      type="button"
+                      disabled={chatLoading}
+                      onClick={() => void sendArticleQuestion(question)}
+                      className="min-h-9 rounded-full border border-[#dce5ef] bg-white px-3 text-xs font-medium text-[#426d9b] hover:bg-[#edf4fb] disabled:opacity-50"
+                    >
+                      {question}
+                    </button>
+                  ))}
+                </div>
+                <form onSubmit={submitArticleQuestion} className="flex gap-2">
+                  <input
+                    value={chatQuestion}
+                    onChange={(event) => setChatQuestion(event.target.value)}
+                    maxLength={1_200}
+                    placeholder="この記事について質問する"
+                    aria-label="記事について質問する"
+                    className="min-h-11 min-w-0 flex-1 rounded-lg border border-[#dce5ef] bg-white px-3 text-sm text-[#243247]"
+                    required
+                  />
+                  <button
+                    type="submit"
+                    disabled={chatLoading || !chatQuestion.trim()}
+                    className="min-h-11 rounded-lg bg-[#eaf2fb] px-4 text-sm font-semibold text-[#426d9b] disabled:opacity-50"
+                  >
+                    送信
+                  </button>
+                </form>
+              </section>
               <div className="mt-7 flex flex-col gap-3 border-t border-[#202a35] pt-5 sm:flex-row">
                 <button
                   onClick={() => void prepareNewsReminder(selectedArticle)}
